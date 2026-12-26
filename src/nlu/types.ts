@@ -123,7 +123,7 @@ export type Command =
   | { type: "flip"; target: Ref; axis: "horizontal" | "vertical" }
   | { type: "frame"; target?: Ref; name?: string }
   | { type: "canvas"; background?: string; grid?: boolean; theme?: "light" | "dark" }
-  | { type: "relabel"; target: Ref; text: string }
+  | { type: "relabel"; target: Ref; text: string; find?: string }
   | { type: "resize"; target: Ref; factor: number }
   | { type: "select"; target: Ref }
   | { type: "deselect" }

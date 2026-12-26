@@ -691,3 +691,42 @@ kbd {
   font: 11px/1.45 ui-monospace, "Cascadia Code", Consolas, monospace;
   white-space: pre;
 }
+
+/* ───────── real-time transcript + preview ───────── */
+.vc-heard .vc-done {
+  color: var(--vc-text);
+  opacity: 0.55;
+  text-decoration: none;
+}
+.vc-heard .vc-tail {
+  color: var(--vc-text);
+}
+.vc-preview {
+  font-size: 12px;
+  padding: 2px 0 4px;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-preview-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: var(--vc-border);
+}
+
+.vc-history-item pre.dsl {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--vc-border);
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

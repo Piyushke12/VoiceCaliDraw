@@ -19,6 +19,68 @@ export async function askIntent(text: string, canvas: string[], signal?: AbortSi
   }
 }
 
+export type StreamResult =
+  | { ok: true; count: number; model: string; ms: number }
+  | { ok: false; error: string; code: "not_configured" | "bad_request" | "upstream" | "timeout" | "aborted"; count: number };
+
+/**
+ * Same as askIntent, but `onCommand` is called for each command as soon as the model has written it,
+ * so the first command can run while the rest is still being generated. The server sends NDJSON lines.
+ */
+export async function askIntentStream(
+  text: string,
+  canvas: string[],
+  onCommand: (c: LlmCommand, dsl?: string) => void,
+  signal?: AbortSignal,
+): Promise<StreamResult> {
+  let count = 0;
+  try {
+    const res = await fetch("/api/intent?stream=1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, canvas } satisfies IntentRequest),
+      signal,
+    });
+    if (!res.body) return { ok: false, code: "upstream", error: "No response stream.", count };
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let result: StreamResult | null = null;
+    const handle = (line: string) => {
+      if (!line.trim()) return;
+      const msg = JSON.parse(line) as
+        | { type: "command"; command: LlmCommand; dsl?: string }
+        | { type: "done"; model: string; ms: number }
+        | { type: "error"; code: "not_configured" | "bad_request" | "upstream" | "timeout"; error: string };
+      if (msg.type === "command") {
+        count++;
+        onCommand(msg.command, msg.dsl);
+      } else if (msg.type === "done") result = { ok: true, count, model: msg.model, ms: msg.ms };
+      else result = { ok: false, code: msg.code, error: msg.error, count };
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        handle(buf.slice(0, nl));
+        buf = buf.slice(nl + 1);
+      }
+    }
+    handle(buf);
+    return result ?? { ok: false, code: "upstream", error: "The language model's answer was cut off.", count };
+  } catch (e) {
+    if (signal?.aborted) return { ok: false, code: "aborted", error: "Cancelled.", count };
+    return { ok: false, code: "upstream", error: `Couldn't reach the language model: ${String((e as Error).message ?? e)}`, count };
+  }
+}
+
+/** Fire-and-forget: opens the connection and primes the prompt so the first real request is faster. */
+export function warmIntent() {
+  void fetch("/api/intent?warm=1").catch(() => {});
+}
+
 export async function intentStatus(): Promise<{ configured: boolean; model: string } | null> {
   try {
     const res = await fetch("/api/intent");
@@ -182,7 +244,7 @@ export function toCommands(list: LlmCommand[]): Command[] {
         if (c.background_color || c.grid !== undefined || c.theme) out.push({ type: "canvas", background: c.background_color, grid: c.grid, theme: c.theme });
         break;
       case "relabel":
-        if (target && c.text?.trim()) out.push({ type: "relabel", target, text: prettyLabel(c.text) });
+        if (target && c.text?.trim()) out.push(c.find?.trim() ? { type: "relabel", target, text: c.text.trim(), find: c.find.trim() } : { type: "relabel", target, text: prettyLabel(c.text) });
         break;
       case "resize":
         if (target && c.factor && c.factor > 0) out.push({ type: "resize", target, factor: c.factor });

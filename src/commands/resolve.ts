@@ -134,7 +134,7 @@ function resolveDesc(ref: Extract<Ref, { kind: "desc" }>, ctx: ResolveCtx): Reso
   if (ref.color) candidates = candidates.filter((n) => colorName(n.fill) === ref.color || colorName(n.stroke) === ref.color);
 
   let scored = candidates.map((n) => ({ n, score: ref.label ? labelScore(ref.label, n.label) : 1 }));
-  if (ref.label) scored = scored.filter((s) => s.score >= 0.6).sort((a, b) => b.score - a.score);
+  if (ref.label) scored = scored.filter((s) => s.score >= 0.7).sort((a, b) => b.score - a.score);
 
   if (!scored.length) return none(`I couldn't find ${describe(ref)}.`);
 
@@ -233,4 +233,19 @@ export function colorName(hex: string): ColorName | undefined {
     }
   }
   return bestD < 90 ? best : undefined;
+}
+
+/** Where `find` is in `label`: exact (ignoring case), else the run of words that sounds most like it ("chunk bar chunk" ≈ "chunk by chunk"). */
+export function findPart(label: string, find: string): { start: number; end: number } | null {
+  const at = label.toLowerCase().indexOf(find.toLowerCase());
+  if (at >= 0) return { start: at, end: at + find.length };
+  const words = [...label.matchAll(/[A-Za-z0-9'-]+/g)].map((m) => ({ w: m[0], start: m.index!, end: m.index! + m[0].length }));
+  const n = find.trim().split(/\s+/).length;
+  let best: { start: number; end: number; score: number } | null = null;
+  for (let i = 0; i + n <= words.length; i++) {
+    const seg = words.slice(i, i + n);
+    const score = labelScore(find, seg.map((x) => x.w).join(" "));
+    if (score >= 0.75 && (!best || score > best.score)) best = { start: seg[0].start, end: seg[n - 1].end, score };
+  }
+  return best;
 }

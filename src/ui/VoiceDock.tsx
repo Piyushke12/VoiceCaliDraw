@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ModelState, Mode, Pending, Toast } from "../voice/useVoice";
+import type { ModelState, Mode, Pending, Preview, Toast } from "../voice/useVoice";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon, SendIcon, ShieldIcon, SpinnerIcon } from "./icons";
 
 interface Props {
@@ -7,6 +7,10 @@ interface Props {
   model: ModelState;
   heard: string;
   interim: string;
+  /** Words already acted on (solid) and words still being spoken (faded). */
+  live: { done: string; tail: string };
+  /** What the words so far would do, before it is committed. */
+  preview: Preview | null;
   thinking: boolean;
   llmModel: string | null;
   pending: Pending | null;
@@ -149,7 +153,19 @@ export function VoiceDock(p: Props) {
             </form>
           ) : (
             <div className={`vc-heard ${p.interim ? "is-live" : ""}`}>
-              {p.interim || (busy ? "Finishing…" : hf ? "Go ahead… I’ll act when you pause." : "Speak now. Release M or click the mic to finish.")}
+              {p.live.done || p.live.tail ? (
+                <>
+                  {p.live.done && <span className="vc-done">{p.live.done}</span>} <span className="vc-tail">{p.live.tail}</span>
+                </>
+              ) : (
+                p.interim || (busy ? "Finishing…" : hf ? "Go ahead… I’ll act when you pause." : "Speak now. Release M or click the mic to finish.")
+              )}
+            </div>
+          )}
+          {p.preview && (
+            <div className="vc-preview" aria-live="polite">
+              <span className="vc-preview-tag">{p.preview.busy ? "AI" : p.preview.ghost ? "Preview" : "Will do"}</span>
+              {p.preview.text}
             </div>
           )}
         </div>

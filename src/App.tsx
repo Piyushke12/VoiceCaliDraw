@@ -1,15 +1,17 @@
-import { Excalidraw, hashElementsVersion, MainMenu, WelcomeScreen } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, Excalidraw, hashElementsVersion, MainMenu, WelcomeScreen } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildSceneSummary } from "./llm/sceneSummary";
-import { HandleRegistry } from "./scene/handles";
+import { HandleRegistry, isNameable } from "./scene/handles";
+import { relaneArrows } from "./scene/lanes";
 import { CURRENT_SCENE_ID, loadScene, persistableAppState, requestPersistence, saveScene } from "./storage/db";
 import { Badges } from "./ui/Badges";
 import { HelpDialog } from "./ui/HelpDialog";
 import { HistoryPanel } from "./ui/HistoryPanel";
 import { HashIcon, ListIcon } from "./ui/icons";
 import { VoiceDock } from "./ui/VoiceDock";
+import { isGhost } from "./voice/ghost";
 import { useVoice } from "./voice/useVoice";
 
 const BADGES_KEY = "vc.showBadges";
@@ -44,6 +46,8 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
   // What the language model sees: rebuilt on every canvas change, so it is ready the moment you speak.
   const canvasSummary = useRef<string[]>(["selected: none"]);
   const [summaryView, setSummaryView] = useState<string[]>(canvasSummary.current);
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  apiRef.current = api;
   const voice = useVoice(api, handles, canvasSummary);
 
   // Dev-only hook for automated browser tests.
@@ -77,7 +81,9 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
   const raf = useRef(0);
   const lastKey = useRef("");
   const onChange = useCallback(
-    (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
+    (allElements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
+      // Faded preview shapes are never numbered, summarised, saved or shown in badges.
+      const elements = allElements.some(isGhost) ? allElements.filter((e) => !isGhost(e)) : allElements;
       // Excalidraw calls onChange on every render; ignore calls where nothing we care about changed.
       const key = [
         hashElementsVersion(elements),
@@ -92,10 +98,27 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
         appState.viewBackgroundColor,
         appState.name,
         Object.keys(appState.selectedElementIds).join(","),
+        appState.selectedElementsAreBeingDragged,
+        appState.isResizing,
+        appState.isRotating,
       ].join("|");
       if (key === lastKey.current) return;
       lastKey.current = key;
 
+      // Two-way arrows sit on separate lanes; Excalidraw collapses them onto one line whenever a shape is moved.
+      // Once the drag/resize/rotate is over, put them back (never mid-gesture, so we don't fight Excalidraw).
+      if (!appState.selectedElementsAreBeingDragged && !appState.isResizing && !appState.isRotating && !appState.newElement) {
+        requestAnimationFrame(() => {
+          const live = apiRef.current;
+          if (!live) return;
+          const fixed = relaneArrows(live.getSceneElementsIncludingDeleted());
+          if (fixed) live.updateScene({ elements: fixed, captureUpdate: CaptureUpdateAction.NEVER });
+        });
+      }
+
+      // Numbers are never reused while something is on the canvas, but an empty canvas starts again at 1
+      // (otherwise every reset leaves the counter higher). Undo of a clear brings the old numbers back via customData.handle.
+      if (!elements.some(isNameable) && (handles.current.next > 1 || Object.keys(handles.current.map).length)) handles.current = new HandleRegistry();
       handles.current.sync(elements);
       const selectedIds = Object.keys(appState.selectedElementIds).filter((id) => appState.selectedElementIds[id]);
       canvasSummary.current = buildSceneSummary(elements, handles.current, selectedIds);
@@ -197,7 +220,7 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
       </Excalidraw>
 
       {showBadges && <Badges elements={scene.elements} appState={scene.appState} handles={handles.current} />}
-      {showHistory && <HistoryPanel history={voice.history} canvasSummary={summaryView} aiModel={voice.llmModel} onClose={() => setShowHistory(false)} />}
+      {showHistory && <HistoryPanel history={voice.history} canvasSummary={summaryView} aiModel={voice.llmModel} llmStats={voice.llmStats} onClose={() => setShowHistory(false)} />}
 
       <VoiceDock
         mode={mode}
@@ -207,6 +230,8 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
         toast={voice.toast}
         levelSource={voice.micLevel}
         interim={voice.interim}
+        live={voice.live}
+        preview={voice.preview}
         thinking={voice.thinking}
         llmModel={voice.llmModel}
         handsFree={voice.handsFree}

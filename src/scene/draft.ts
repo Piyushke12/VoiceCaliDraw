@@ -3,6 +3,7 @@ import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { SceneNode } from "../commands/resolve";
 import { PALETTE } from "../nlu/lexicon";
 import type { BoxKind, PropPatch, ShapeKind, StylePatch, TargetKind } from "../nlu/types";
+import { ARROW_GAP, arrowStyleOf, edgePoint, endpoints, estimateLabel, shapeArrow, type LabelSize } from "./geometry";
 import { HandleRegistry, isNameable } from "./handles";
 
 export type El = ExcalidrawElement;
@@ -39,7 +40,7 @@ export function resolveColor(c: string, role: "fill" | "stroke"): string {
   return c.trim();
 }
 
-export type ArrowStyle = "straight" | "curved" | "elbow";
+export type { ArrowStyle } from "./geometry";
 
 export interface TextOpts {
   fontSize?: number;
@@ -73,7 +74,6 @@ function smallestContainer(el: El, containers: El[]): El | undefined {
   }
   return best;
 }
-const ARROW_GAP = 6;
 
 export interface Box {
   x: number;
@@ -226,7 +226,8 @@ export class Draft {
     } else if (shape === "frame") {
       skeleton = { type: "frame", id, x: 0, y: 0, width: SIZES.frame.w, height: SIZES.frame.h, name: label || null, children: [] };
     } else {
-      const size = compact ? COMPACT_SIZE : SIZES[shape as BoxKind];
+      // boxes drawn inside another are wide enough for their label on one line (up to a limit, then it wraps)
+      const size = compact ? { w: Math.min(280, Math.max(COMPACT_SIZE.w, Math.ceil((label?.length ?? 0) * 9.5) + 32)), h: COMPACT_SIZE.h } : SIZES[shape as BoxKind];
       skeleton = {
         type: shape,
         id,
@@ -307,6 +308,19 @@ export class Draft {
     return Number((ar.customData as { lane?: number } | undefined)?.lane ?? 0);
   }
 
+  /** The largest label among the arrows between `a` and `b` (either direction), so both lanes use the same gap. */
+  private pairLabel(a: string, b: string, extra?: LabelSize): LabelSize | undefined {
+    let out = extra;
+    for (const ar of this.arrowsOf(a)) {
+      const s = L(ar).startBinding?.elementId;
+      const e = L(ar).endBinding?.elementId;
+      if (!((s === a && e === b) || (s === b && e === a))) continue;
+      const t = this.boundText(ar.id);
+      if (t) out = { w: Math.max(out?.w ?? 0, t.width), h: Math.max(out?.h ?? 0, t.height) };
+    }
+    return out;
+  }
+
   isConnected(a: string, b: string): boolean {
     return this.arrowsOf(a).some((ar) => {
       const s = L(ar).startBinding?.elementId;
@@ -326,7 +340,7 @@ export class Draft {
       this.put(bump(reverse, { customData: { ...(reverse.customData ?? {}), lane: 1 } }));
       this.reroute([b]);
     }
-    const [start, end] = endpoints(ea, eb, lane);
+    const [start, end] = endpoints(ea, eb, lane, "straight", this.pairLabel(a, b, estimateLabel(label)));
     const id = `vc-a-${rand().toString(36)}${Date.now().toString(36)}`;
     const skeleton: Loose = {
       type: "arrow",
@@ -376,21 +390,26 @@ export class Draft {
       for (const ar of this.arrowsOf(id)) {
         if (done.has(ar.id)) continue;
         done.add(ar.id);
-        const pts = L(ar).points as [number, number][];
-        const absStart: [number, number] = [ar.x + pts[0][0], ar.y + pts[0][1]];
-        const absEnd: [number, number] = [ar.x + pts[pts.length - 1][0], ar.y + pts[pts.length - 1][1]];
-        const sEl = L(ar).startBinding ? this.get(L(ar).startBinding.elementId) : undefined;
-        const eEl = L(ar).endBinding ? this.get(L(ar).endBinding.elementId) : undefined;
-        let start = absStart;
-        let end = absEnd;
-        const style = arrowStyleOf(ar);
-        if (sEl && eEl) [start, end] = endpoints(sEl, eEl, this.laneOf(ar), style);
-        else if (sEl) start = edgePoint(sEl, absEnd);
-        else if (eEl) end = edgePoint(eEl, absStart);
-        this.put(bump(ar, shapeArrow(start, end, style)));
-        this.centerArrowLabel(ar.id);
+        this.rerouteArrow(ar);
       }
     }
+  }
+
+  /** Recomputes one arrow's ends from the shapes it is bound to (keeping its lane and style). */
+  rerouteArrow(ar: El) {
+    const pts = L(ar).points as [number, number][];
+    const absStart: [number, number] = [ar.x + pts[0][0], ar.y + pts[0][1]];
+    const absEnd: [number, number] = [ar.x + pts[pts.length - 1][0], ar.y + pts[pts.length - 1][1]];
+    const sEl = L(ar).startBinding ? this.get(L(ar).startBinding.elementId) : undefined;
+    const eEl = L(ar).endBinding ? this.get(L(ar).endBinding.elementId) : undefined;
+    let start = absStart;
+    let end = absEnd;
+    const style = arrowStyleOf(ar);
+    if (sEl && eEl) [start, end] = endpoints(sEl, eEl, this.laneOf(ar), style, this.pairLabel(sEl.id, eEl.id));
+    else if (sEl) start = edgePoint(sEl, absEnd);
+    else if (eEl) end = edgePoint(eEl, absStart);
+    this.put(bump(ar, shapeArrow(start, end, style)));
+    this.centerArrowLabel(ar.id);
   }
 
   /** Re-draws one arrow's path (after a style change) without moving its ends. */
@@ -403,7 +422,7 @@ export class Draft {
     const sEl = L(ar).startBinding ? this.get(L(ar).startBinding.elementId) : undefined;
     const eEl = L(ar).endBinding ? this.get(L(ar).endBinding.elementId) : undefined;
     const style = arrowStyleOf(ar);
-    const [s, e] = sEl && eEl ? endpoints(sEl, eEl, this.laneOf(ar), style) : [start, end];
+    const [s, e] = sEl && eEl ? endpoints(sEl, eEl, this.laneOf(ar), style, this.pairLabel(sEl.id, eEl.id)) : [start, end];
     this.put(bump(ar, shapeArrow(s, e, style)));
     this.centerArrowLabel(arrowId);
   }
@@ -812,98 +831,3 @@ export function kindOf(el: El): TargetKind | "other" {
 }
 
 // ───────────────────────── geometry helpers ─────────────────────────
-
-const center = (el: El): [number, number] => [el.x + el.width / 2, el.y + el.height / 2];
-
-/** Point on the element's outline in the direction of `toward`, pushed out by the arrow gap. */
-function edgePoint(el: El, toward: [number, number]): [number, number] {
-  const [cx, cy] = center(el);
-  let dx = toward[0] - cx;
-  let dy = toward[1] - cy;
-  if (dx === 0 && dy === 0) dx = 1;
-  const hw = el.width / 2;
-  const hh = el.height / 2;
-  let t: number;
-  if (el.type === "ellipse") t = 1 / Math.sqrt((dx / hw) ** 2 + (dy / hh) ** 2);
-  else if (el.type === "diamond") t = 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh);
-  else t = Math.min(hw / Math.abs(dx || 1e-9), hh / Math.abs(dy || 1e-9));
-  const len = Math.hypot(dx, dy);
-  dx /= len;
-  dy /= len;
-  const r = t * len + ARROW_GAP;
-  return [cx + dx * r, cy + dy * r];
-}
-
-const LANE_OFFSET = 26; // wide enough that two-way arrows' labels don't collide
-
-const arrowStyleOf = (ar: El): ArrowStyle => ((ar.customData as { arrowStyle?: ArrowStyle } | undefined)?.arrowStyle ?? "straight");
-
-/** Points, size and roundness for an arrow from `start` to `end` in the given style. */
-function shapeArrow(start: [number, number], end: [number, number], style: ArrowStyle): Loose {
-  const dx = end[0] - start[0];
-  const dy = end[1] - start[1];
-  let points: [number, number][];
-  let roundness: Loose | null = null;
-  if (style === "curved") {
-    const len = Math.hypot(dx, dy) || 1;
-    const bow = Math.min(80, len * 0.18);
-    points = [
-      [0, 0],
-      [dx / 2 + (-dy / len) * bow, dy / 2 + (dx / len) * bow],
-      [dx, dy],
-    ];
-    roundness = { type: ROUNDNESS.PROPORTIONAL_RADIUS };
-  } else if (style === "elbow") {
-    points = Math.abs(dx) >= Math.abs(dy)
-      ? [
-          [0, 0],
-          [dx / 2, 0],
-          [dx / 2, dy],
-          [dx, dy],
-        ]
-      : [
-          [0, 0],
-          [0, dy / 2],
-          [dx, dy / 2],
-          [dx, dy],
-        ];
-  } else {
-    points = [
-      [0, 0],
-      [dx, dy],
-    ];
-  }
-  const xs = points.map((p) => p[0]);
-  const ys = points.map((p) => p[1]);
-  return { x: start[0], y: start[1], points, roundness, width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
-}
-
-/**
- * Arrow endpoints on the two outlines. `lane` shifts the arrow sideways (to its
- * own left) so that A→B and B→A, both on lane 1, end up side by side.
- */
-function endpoints(a: El, b: El, lane = 0, style: ArrowStyle = "straight"): [[number, number], [number, number]] {
-  let s: [number, number];
-  let e: [number, number];
-  if (style === "elbow") {
-    // Elbow arrows leave and enter through the sides facing each other
-    const [acx, acy] = center(a);
-    const [bcx, bcy] = center(b);
-    const horizontal = Math.abs(bcx - acx) >= Math.abs(bcy - acy);
-    s = horizontal ? edgePoint(a, [acx + Math.sign(bcx - acx || 1) * 1e4, acy]) : edgePoint(a, [acx, acy + Math.sign(bcy - acy || 1) * 1e4]);
-    e = horizontal ? edgePoint(b, [bcx - Math.sign(bcx - acx || 1) * 1e4, bcy]) : edgePoint(b, [bcx, bcy - Math.sign(bcy - acy || 1) * 1e4]);
-  } else {
-    s = edgePoint(a, center(b));
-    e = edgePoint(b, center(a));
-  }
-  if (!lane) return [s, e];
-  const dx = e[0] - s[0];
-  const dy = e[1] - s[1];
-  const len = Math.hypot(dx, dy) || 1;
-  const nx = (-dy / len) * LANE_OFFSET * lane;
-  const ny = (dx / len) * LANE_OFFSET * lane;
-  return [
-    [s[0] + nx, s[1] + ny],
-    [e[0] + nx, e[1] + ny],
-  ];
-}

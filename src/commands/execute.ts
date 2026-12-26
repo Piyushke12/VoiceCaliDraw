@@ -4,7 +4,7 @@ import { containsBox, Draft, SIZES, type Box, type El } from "../scene/draft";
 const SIZES_FRAME_W = SIZES.frame.w;
 import type { HandleRegistry } from "../scene/handles";
 import { align, arrange, autoPlaceConnected, distribute, flip, GAP_X, GAP_Y, placeGroup, tidy } from "./layout";
-import { noun, resolve, type SceneNode } from "./resolve";
+import { findPart, noun, resolve, type SceneNode } from "./resolve";
 
 export interface ExecInput {
   elements: readonly El[];
@@ -388,7 +388,10 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
 
         case "relabel": {
           const t = needOne(cmd.target);
-          draft.relabel(t.id, cmd.text);
+          // "replace X with Y" changes just that part of the label (when X is in it); otherwise the whole label becomes the text
+          const current = cmd.find ? draft.labelOf(t.id) : undefined;
+          const hit = current && cmd.find ? findPart(current, cmd.find) : null;
+          draft.relabel(t.id, hit && current ? current.slice(0, hit.start) + cmd.text + current.slice(hit.end) : cmd.text);
           touch([t.id]);
           messages.push(`Labelled ${name(t.id)}`);
           break;
@@ -521,8 +524,8 @@ const dirWord = (d: Direction) => ({ left: "left of", right: "right of", above: 
  * container to fit. Ellipses and diamonds get extra room for their curved edges.
  */
 function placeInside(draft: Draft, containerId: string, childIds: string[]) {
-  const pad = 16;
-  const gap = 10;
+  const pad = 20;
+  const gap = 18;
   draft.labelToTop(containerId);
   const label = draft.boundText(containerId);
   const header = label ? label.height + 16 : pad;

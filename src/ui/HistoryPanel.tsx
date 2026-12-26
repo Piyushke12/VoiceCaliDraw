@@ -6,11 +6,13 @@ export function HistoryPanel({
   history,
   canvasSummary,
   aiModel,
+  llmStats,
   onClose,
 }: {
   history: HistoryEntry[];
   canvasSummary: string[];
   aiModel: string | null;
+  llmStats: { calls: number; speculative: number; cancelled: number };
   onClose: () => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -35,6 +37,7 @@ export function HistoryPanel({
               {h.ok ? <CheckIcon size={14} /> : <AlertIcon size={14} />}
               {h.result}
             </p>
+            {h.dsl && <pre className="dsl">{h.dsl}</pre>}
           </div>
         ))}
       </div>
@@ -42,6 +45,11 @@ export function HistoryPanel({
         <summary>What the AI sees{aiModel ? ` (${aiModel})` : " (AI off)"}</summary>
         <pre>{canvasSummary.join("\n")}</pre>
       </details>
+      {aiModel && (
+        <p className="vc-muted small" title="Calls to the language model this session. Speculative = started while you were still talking; cancelled = you kept talking so it was dropped.">
+          AI calls: {llmStats.calls} ({llmStats.speculative} speculative, {llmStats.cancelled} cancelled)
+        </p>
+      )}
       <p className="vc-muted small">
         Each command is one undo step. Say “undo” or press <kbd>Ctrl</kbd> <kbd>Z</kbd>.
       </p>
