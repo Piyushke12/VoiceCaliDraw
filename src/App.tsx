@@ -9,12 +9,12 @@ import { CURRENT_SCENE_ID, loadScene, persistableAppState, requestPersistence, s
 import { Badges } from "./ui/Badges";
 import { HelpDialog } from "./ui/HelpDialog";
 import { ChatPanel } from "./ui/ChatPanel";
-import { HistoryPanel } from "./ui/HistoryPanel";
-import { ChatIcon, CopyIcon, HashIcon, ListIcon } from "./ui/icons";
+import { ChatIcon, CopyIcon, HashIcon } from "./ui/icons";
 import { VoiceDock } from "./ui/VoiceDock";
 import { SessionStore } from "./core/session";
 import { trace } from "./core/trace";
 import { buildSessionReport, type ReportElement } from "./debug/sessionReport";
+import { loadIcons } from "./icons/registry";
 import { useVoice } from "./voice/useVoice";
 
 const BADGES_KEY = "vc.showBadges";
@@ -37,6 +37,7 @@ export default function App() {
       })
       .catch(() => setInitialData(null));
     void requestPersistence();
+    void loadIcons();
   }, []);
 
   if (initialData === undefined) return <div className="vc-boot">Loading…</div>;
@@ -47,10 +48,8 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [scene, setScene] = useState<{ elements: readonly ExcalidrawElement[]; appState: AppState | null }>({ elements: [], appState: null });
   const [showBadges, setShowBadges] = useState(() => localStorage.getItem(BADGES_KEY) !== "0");
-  const [showHistory, setShowHistory] = useState(false);
   // What the language model sees: rebuilt on every canvas change, so it is ready the moment you speak.
   const canvasSummary = useRef<string[]>(["selected: none"]);
-  const [summaryView, setSummaryView] = useState<string[]>(canvasSummary.current);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   apiRef.current = api;
   const session = useMemo(() => new SessionStore(), []);
@@ -188,7 +187,6 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
       cancelAnimationFrame(raf.current);
       raf.current = requestAnimationFrame(() => {
         setScene({ elements, appState });
-        setSummaryView(canvasSummary.current);
       });
     },
     [flush, handles],
@@ -245,9 +243,6 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
             <button type="button" className="vc-toggle" onClick={() => void copySession()} title="Copy everything (chat, voice, DSL, canvas, timeline) to share for debugging">
               <CopyIcon /> <span>Copy session</span>
             </button>
-            <button type="button" className={`vc-toggle ${showHistory ? "on" : ""}`} aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)} title="Voice history">
-              <ListIcon /> <span>History</span>
-            </button>
           </div>
         )}
       >
@@ -288,7 +283,6 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
         </div>
       )}
       {showBadges && <Badges elements={scene.elements} appState={scene.appState} handles={handles.current} />}
-      {showHistory && <HistoryPanel history={voice.history} canvasSummary={summaryView} aiModel={voice.llmModel} calls={voice.calls} onClose={() => setShowHistory(false)} />}
 
       <VoiceDock
         mode={mode}

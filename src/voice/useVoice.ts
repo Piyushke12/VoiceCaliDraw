@@ -101,6 +101,7 @@ export function useVoice(
           handles.current = outcome.handles;
           recent.current = outcome.recent;
           const selectedElementIds = outcome.selection ? Object.fromEntries(outcome.selection.map((id) => [id, true as const])) : undefined;
+          if (outcome.files) api.addFiles(outcome.files as never);
           if (outcome.elements) {
             session.patch({ drewAt: Date.now() });
             api.updateScene({

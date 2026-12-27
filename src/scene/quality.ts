@@ -23,6 +23,7 @@ export interface QEl {
   endBinding?: { elementId: string } | null;
   points?: readonly (readonly [number, number])[];
   text?: string;
+  customData?: { iconArt?: string };
 }
 
 export interface Problem {
@@ -97,7 +98,7 @@ function segsCross(a: Seg, b: Seg): boolean {
 }
 
 export function measureLayout(elements: readonly QEl[]): Quality {
-  const live = elements.filter((e) => !e.isDeleted);
+  const live = elements.filter((e) => !e.isDeleted && !e.customData?.iconArt);
   const boxes: B[] = live
     .filter((e) => SHAPES.has(e.type) && !(e.type === "text" && e.containerId))
     .map((e) => ({ id: e.id, x: e.x, y: e.y, w: e.width, h: e.height }));

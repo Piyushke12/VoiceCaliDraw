@@ -58,7 +58,7 @@ const one = (s: unknown, max = 220) => {
 /** The canvas as plain lines: number, kind, label, box, container, arrow ends. Ghost (preview) shapes are marked. */
 export function describeElements(input: Pick<ReportInput, "elements" | "handleOf">): string[] {
   const { elements, handleOf } = input;
-  const live = elements.filter((e) => !e.isDeleted);
+  const live = elements.filter((e) => !e.isDeleted && !e.customData?.iconArt);
   const byId = new Map(live.map((e) => [e.id, e]));
   const labelOf = new Map<string, string>();
   for (const e of live) if (e.type === "text" && e.containerId) labelOf.set(e.containerId, e.originalText ?? e.text ?? "");

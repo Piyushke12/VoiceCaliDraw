@@ -43,6 +43,8 @@ export type ExecOutcome =
       recent: string[];
       messages: string[];
       actions: SideAction[];
+      /** Icon images the new elements refer to */
+      files?: Array<{ id: string; mimeType: string; dataURL: string; created: number }>;
     }
   | { status: "clarify"; question: string; options: ClarifyOption[]; ref: Ref; resume: ResumeState }
   | { status: "confirm"; question: string; resume: ResumeState }
@@ -551,6 +553,7 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
     recent,
     messages,
     actions,
+    ...(draft.files.size ? { files: [...draft.files.values()] } : {}),
   };
 }
 
@@ -611,6 +614,7 @@ const dirWord = (d: Direction) => ({ left: "left of", right: "right of", above: 
 function placeInside(draft: Draft, containerId: string, childIds: string[]) {
   const pad = 20;
   const gap = 18;
+  draft.demoteIcon(containerId);
   draft.labelToTop(containerId);
   const label = draft.boundText(containerId);
   const header = label ? label.height + 16 : pad;

@@ -3,6 +3,7 @@ import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 /** Elements that get a spoken number ("box 3"). Arrows and bound labels don't. */
 export function isNameable(el: ExcalidrawElement): boolean {
   if (el.isDeleted) return false;
+  if (isIconArt(el)) return false; // the drawing inside an icon is part of that icon, not a shape of its own
   if (el.type === "text") return !(el as { containerId?: string | null }).containerId;
   return ["rectangle", "ellipse", "diamond", "image", "frame", "freedraw", "embeddable"].includes(el.type);
 }
@@ -57,4 +58,9 @@ export class HandleRegistry {
   static fromJSON(data: { map?: Record<string, number>; next?: number } | undefined): HandleRegistry {
     return new HandleRegistry({ ...(data?.map ?? {}) }, data?.next ?? 1);
   }
+}
+
+/** Drawing elements of an icon (the box that hosts the icon is an ordinary, nameable rectangle). */
+export function isIconArt(el: { customData?: unknown }): boolean {
+  return !!(el.customData as { iconArt?: string } | undefined)?.iconArt;
 }

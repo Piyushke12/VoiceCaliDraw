@@ -4,7 +4,8 @@ import type { SceneNode } from "../commands/resolve";
 import { PALETTE } from "./palette";
 import type { BoxKind, PropPatch, ShapeKind, StylePatch, TargetKind } from "../nlu/types";
 import { ARROW_GAP, arrowStyleOf, edgePoint, endpoints, estimateLabel, shapeArrow, type LabelSize } from "./geometry";
-import { HandleRegistry, isNameable } from "./handles";
+import { iconFor, TONES, type IconArt } from "../icons/registry";
+import { HandleRegistry, isIconArt, isNameable } from "./handles";
 
 export type El = ExcalidrawElement;
 // Excalidraw elements are readonly unions; ops below read type-specific fields loosely.
@@ -91,6 +92,8 @@ export class Draft {
   private map = new Map<string, El>();
   private order: string[] = [];
   readonly changed = new Set<string>();
+  /** Image files (icon drawings) created by this draft; the app registers them with Excalidraw. */
+  readonly files = new Map<string, { id: string; mimeType: string; dataURL: string; created: number }>();
 
   constructor(
     elements: readonly El[],
@@ -135,9 +138,9 @@ export class Draft {
   nodes(): SceneNode[] {
     this.handles.sync(this.elements());
     const out: SceneNode[] = [];
-    const containers = this.live().filter(isContainerShape);
+    const containers = this.live().filter((e) => isContainerShape(e) && !isIconArt(e));
     this.elements().forEach((el, order) => {
-      if (el.isDeleted) return;
+      if (el.isDeleted || isIconArt(el)) return;
       if (el.type === "text" && L(el).containerId) return;
       const kind = kindOf(el);
       const textEl = el.type === "text" ? el : this.boundText(el.id);
@@ -167,7 +170,7 @@ export class Draft {
     const parent = this.get(id);
     if (!parent || !isContainerShape(parent)) return [];
     return this.live().filter(
-      (e) => e.id !== id && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId) && containsBox(parent, e),
+      (e) => e.id !== id && !isIconArt(e) && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId) && containsBox(parent, e),
     );
   }
 
@@ -192,7 +195,7 @@ export class Draft {
 
   boxes(exclude: Set<string> = new Set()): Box[] {
     return this.live()
-      .filter((e) => !exclude.has(e.id) && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId))
+      .filter((e) => !exclude.has(e.id) && !isIconArt(e) && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId))
       .map((e) => ({ x: e.x, y: e.y, w: e.width, h: e.height }));
   }
 
@@ -226,6 +229,12 @@ export class Draft {
     } else if (shape === "frame") {
       skeleton = { type: "frame", id, x: 0, y: 0, width: SIZES.frame.w, height: SIZES.frame.h, name: label || null, children: [] };
     } else {
+      const icon = shape === "rectangle" && !compact ? iconFor(label) : null;
+      if (icon) {
+        this.createIcon(id, handle, icon, label!);
+        if (style) this.applyStyle(id, style);
+        return id;
+      }
       // boxes drawn inside another are wide enough for their label on one line (up to a limit, then it wraps)
       const size = compact ? { w: Math.min(280, Math.max(COMPACT_SIZE.w, Math.ceil((label?.length ?? 0) * 9.5) + 32)), h: COMPACT_SIZE.h } : SIZES[shape as BoxKind];
       skeleton = {
@@ -252,6 +261,83 @@ export class Draft {
     return id;
   }
 
+  /**
+   * A box shown as an icon: a soft coloured card (what arrows attach to, what is moved and labelled) with a clean line icon
+   * on top and the label underneath. The card grows to fit its label, so text never touches the icon.
+   */
+  private createIcon(id: string, handle: number, icon: IconArt, label: string) {
+    const W = 140;
+    const ICON = 52;
+    const PAD = 14;
+    const GAP = 10;
+    const tone = TONES[icon.tone];
+    const gid = `g-${rand().toString(36)}${Date.now().toString(36)}`;
+    const fileId = `icon-${icon.key}`;
+    if (!this.files.has(fileId)) {
+      const dataURL = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(icon.svg)))}`;
+      this.files.set(fileId, { id: fileId, mimeType: "image/svg+xml", dataURL, created: Date.now() });
+    }
+    const created = convertToExcalidrawElements(
+      [
+        {
+          type: "rectangle",
+          id,
+          x: 0,
+          y: 0,
+          width: W,
+          height: 120,
+          strokeColor: tone.border,
+          backgroundColor: tone.tint,
+          fillStyle: "solid",
+          strokeWidth: 2,
+          roughness: 0,
+          roundness: { type: ROUNDNESS.ADAPTIVE_RADIUS },
+          label: { text: label, fontSize: 16, strokeColor: "#1e1e1e" },
+        },
+        { type: "image", id: `${id}-img`, fileId, status: "saved", x: (W - ICON) / 2, y: PAD, width: ICON, height: ICON },
+      ] as never,
+      { regenerateIds: false },
+    );
+    const host = created.find((e) => e.id === id)!;
+    const text = created.find((e) => e.type === "text");
+    const img = created.find((e) => e.type === "image")!;
+    const textH = text?.height ?? 0;
+    const H = Math.max(110, PAD + ICON + GAP + textH + PAD);
+    this.put({ ...host, height: H, groupIds: [gid], customData: { ...(host.customData ?? {}), handle } } as El);
+    if (text) this.put({ ...text, groupIds: [gid], verticalAlign: "bottom", x: W / 2 - text.width / 2, y: H - textH - PAD } as El);
+    this.put({ ...img, groupIds: [gid], customData: { iconArt: id } } as El);
+  }
+
+  /**
+   * A box that is about to hold other shapes must be an ordinary rectangle: the icon card goes back to a plain box
+   * (its picture is removed, its label returns to the middle).
+   */
+  demoteIcon(id: string) {
+    const art = this.artOf(id);
+    const host = this.get(id);
+    if (!host || !art.length) return;
+    for (const a of art) this.put(bump(a, { isDeleted: true }));
+    this.put(
+      bump(host, {
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        roughness: 1,
+        width: Math.max(host.width, SIZES.rectangle.w),
+        height: SIZES.rectangle.h,
+        groupIds: [],
+      }),
+    );
+    const text = this.boundText(id);
+    if (text) this.put(bump(text, { verticalAlign: "middle", groupIds: [] }));
+    this.centerBoundText(id);
+    this.reroute([id]);
+  }
+
+  /** Drawing elements that belong to the icon box `id`. */
+  private artOf(id: string): El[] {
+    return this.live().filter((e) => (e.customData as { iconArt?: string } | undefined)?.iconArt === id);
+  }
+
   // ───────────────────────── geometry ─────────────────────────
 
   moveBy(id: string, dx: number, dy: number, carryChildren = true) {
@@ -261,6 +347,7 @@ export class Draft {
     const children = carryChildren ? this.childrenOf(id) : [];
     this.put(bump(el, { x: el.x + dx, y: el.y + dy }));
     for (const c of children) this.moveBy(c.id, dx, dy, false);
+    for (const a of this.artOf(id)) this.put(bump(a, { x: a.x + dx, y: a.y + dy }));
     const text = this.boundText(id);
     if (text) this.put(bump(text, { x: text.x + dx, y: text.y + dy }));
     this.reroute([id]);
@@ -281,6 +368,17 @@ export class Draft {
     const patch: Loose = { x: cx - w / 2, y: cy - h / 2, width: w, height: h };
     if (el.type === "text") patch.fontSize = Math.max(8, Math.round(L(el).fontSize * factor));
     this.put(bump(el, patch));
+    for (const a of this.artOf(id)) {
+      const ap: Loose = {
+        x: cx + (a.x - cx) * factor,
+        y: cy + (a.y - cy) * factor,
+        width: a.width * factor,
+        height: a.height * factor,
+      };
+      if (L(a).points) ap.points = L(a).points.map((p: number[]) => [p[0] * factor, p[1] * factor]);
+      if (a.type === "text") ap.fontSize = L(a).fontSize * factor;
+      this.put(bump(a, ap));
+    }
     this.centerBoundText(id);
     this.reroute([id]);
   }
@@ -289,7 +387,8 @@ export class Draft {
     const el = this.get(id);
     const text = this.boundText(id);
     if (!el || !text) return;
-    this.put(bump(text, { x: el.x + el.width / 2 - text.width / 2, y: el.y + el.height / 2 - text.height / 2 }));
+    const y = L(text).verticalAlign === "bottom" ? el.y + el.height - text.height - 6 : el.y + el.height / 2 - text.height / 2;
+    this.put(bump(text, { x: el.x + el.width / 2 - text.width / 2, y }));
   }
 
   // ───────────────────────── arrows ─────────────────────────
@@ -595,8 +694,10 @@ export class Draft {
       out.add(id);
       const t = this.boundText(id);
       if (t) out.add(t.id);
+      for (const a of this.artOf(id)) out.add(a.id);
       for (const c of this.childrenOf(id)) {
         out.add(c.id);
+        for (const a of this.artOf(c.id)) out.add(a.id);
         const ct = this.boundText(c.id);
         if (ct) out.add(ct.id);
       }
@@ -631,6 +732,8 @@ export class Draft {
       };
       delete copy.index; // Excalidraw assigns a fresh z-index
       if (L(el).containerId) copy.containerId = idMap.get(L(el).containerId) ?? null;
+      const art = (el.customData as { iconArt?: string } | undefined)?.iconArt;
+      if (art) copy.customData = { ...(el.customData ?? {}), iconArt: idMap.get(art) ?? art };
       if (isNameable(el)) {
         const handle = this.handles.assign(nid);
         copy.customData = { ...(el.customData ?? {}), handle };
@@ -788,6 +891,7 @@ export class Draft {
    */
   remove(ids: string[]) {
     const kill = new Set<string>(ids);
+    for (const id of ids) for (const a of this.artOf(id)) kill.add(a.id);
     for (const id of ids) for (const ar of this.arrowsOf(id)) kill.add(ar.id);
     for (const id of [...kill]) {
       const t = this.boundText(id);
