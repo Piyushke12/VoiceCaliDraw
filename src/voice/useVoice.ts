@@ -2,15 +2,16 @@ import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MicLevel } from "../audio/micLevel";
+import { loadMessages, saveMessages, toHistory, type Message } from "../chat/conversation";
 import { execute, type ClarifyOption, type ExecOutcome, type ResumeState } from "../commands/execute";
-import { labelScore } from "../commands/resolve";
-import { normalize } from "../nlu/normalize";
-import { parse } from "../nlu/parse";
+import { trace } from "../core/trace";
+import type { SessionStore } from "../core/session";
+import { askIntentStream, intentStatus, toCommands } from "../llm/client";
 import type { Ref } from "../nlu/types";
-import { askIntent, intentStatus, toCommands } from "../llm/client";
 import { resolveColor } from "../scene/draft";
-import { HandleRegistry } from "../scene/handles";
+import type { HandleRegistry } from "../scene/handles";
 import { OnDeviceSpeech, type SpeechStatus } from "../speech/onDevice";
+import { lowSignal } from "../speech/signal";
 
 export type Mode = "idle" | "listening" | "transcribing";
 
@@ -25,23 +26,29 @@ export interface Toast {
   undoable: boolean;
 }
 
+/** One finished exchange, for the history list and the debug report. */
 export interface HistoryEntry {
   id: number;
+  at: number;
   said: string;
   result: string;
   ok: boolean;
+  dsl?: string;
 }
-
-const YES = /^(?:yes|yeah|yep|yup|sure|do it|confirm|ok|okay|go ahead|correct)$/;
-const NO = /^(?:no|nope|cancel|stop|never mind|nevermind|forget it|don't)$/;
 
 let seq = 1;
 
+/**
+ * Speech and typing in, the assistant's answer out. Everything the speaker says goes to the language model together
+ * with the last few turns of the conversation and the current canvas; its commands are run as they stream in, and its
+ * `say` lines appear in the chat. There is no local interpretation of what was said.
+ */
 export function useVoice(
   api: ExcalidrawImperativeAPI | null,
   handles: React.MutableRefObject<HandleRegistry>,
   /** Canvas summary kept up to date on every scene change (App.onChange). */
   canvasSummary: React.MutableRefObject<string[]>,
+  session: SessionStore,
 ) {
   const [model, setModel] = useState<ModelState>({ status: "loading", label: "Checking on-device speech" });
   const [interim, setInterim] = useState("");
@@ -50,18 +57,21 @@ export function useVoice(
   const [heard, setHeard] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [messages, setMessages] = useState<Message[]>(loadMessages);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [meeting, setMeetingState] = useState(() => localStorage.getItem("vc.meeting") === "1");
+  const meetingRef = useRef(meeting);
+  meetingRef.current = meeting;
+  const [calls, setCalls] = useState(0);
   const recent = useRef<string[]>([]);
   const pendingRef = useRef<Pending | null>(null);
   pendingRef.current = pending;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  useEffect(() => saveMessages(messages), [messages]);
 
   const notify = useCallback((tone: Toast["tone"], text: string, undoable = false) => {
     setToast({ id: seq++, tone, text, undoable });
-  }, []);
-
-  const log = useCallback((said: string, result: string, ok: boolean) => {
-    setHistory((h) => [...h, { id: seq++, said, result, ok }].slice(-50));
   }, []);
 
   const pressUndo = useCallback((kind: "undo" | "redo", times = 1) => {
@@ -75,14 +85,14 @@ export function useVoice(
     }
   }, []);
 
+  /** Puts a finished outcome on the canvas. */
   const apply = useCallback(
-    (outcome: ExecOutcome, said: string, via?: string) => {
+    (outcome: ExecOutcome, quiet = false) => {
       if (!api) return;
       setPending(null);
       switch (outcome.status) {
         case "error":
-          notify("error", outcome.message);
-          log(said, outcome.message, false);
+          if (!quiet) notify("error", outcome.message);
           return;
         case "clarify":
           setPending({ kind: "clarify", question: outcome.question, options: outcome.options, ref: outcome.ref, resume: outcome.resume });
@@ -94,7 +104,9 @@ export function useVoice(
           handles.current = outcome.handles;
           recent.current = outcome.recent;
           const selectedElementIds = outcome.selection ? Object.fromEntries(outcome.selection.map((id) => [id, true as const])) : undefined;
+          if (outcome.files) api.addFiles(outcome.files as never);
           if (outcome.elements) {
+            session.patch({ drewAt: Date.now() });
             api.updateScene({
               elements: outcome.elements,
               appState: selectedElementIds ? { selectedElementIds } : undefined,
@@ -117,13 +129,11 @@ export function useVoice(
             }
           }
           if (outcome.focus.length) scrollIntoViewIfNeeded(api, outcome.focus);
-          const text = outcome.messages.join(" · ");
-          notify("ok", text, !!outcome.elements);
-          log(said, via ? `${text} (${via})` : text, true);
+          if (!quiet) notify("ok", outcome.messages.join(" · "), !!outcome.elements);
         }
       }
     },
-    [api, handles, log, notify, pressUndo],
+    [api, handles, notify, pressUndo, session],
   );
 
   const evaluate = useCallback(
@@ -147,151 +157,136 @@ export function useVoice(
     [api, handles],
   );
 
-  const run = useCallback(
-    (resume: ResumeState, said: string) => {
-      const outcome = evaluate(resume);
-      if (outcome) apply(outcome, said);
+  /** Continues a command that was waiting for an answer (a choice between two boxes, or a confirmation). */
+  const resume = useCallback(
+    (r: ResumeState) => {
+      const outcome = evaluate(r);
+      if (outcome) apply(outcome);
     },
     [apply, evaluate],
   );
 
-  // ───────────── language-model fallback (server /api/intent → Gemini) ─────────────
-  const llmReady = useRef(false);
+  // ───────────── the assistant (server /api/intent → language model) ─────────────
   const [llmModel, setLlmModel] = useState<string | null>(null);
   useEffect(() => {
-    void intentStatus().then((st) => {
-      llmReady.current = !!st?.configured;
-      setLlmModel(st?.configured ? st.model : null);
-    });
+    void intentStatus().then((st) => setLlmModel(st?.configured ? st.model : null));
   }, []);
-  const [thinking, setThinking] = useState(0);
-  const apiForLlm = useRef(api);
-  apiForLlm.current = api;
+  const [inFlight, setInFlight] = useState(0);
+  const chain = useRef<Promise<void>>(Promise.resolve());
+  const current = useRef<AbortController | null>(null);
 
-  const chooseOption = useCallback(
-    (p: Extract<Pending, { kind: "clarify" }>, handle: number, said: string) => {
-      const overrides = new Map(p.resume.overrides);
-      overrides.set(p.ref, [handle]);
-      run({ ...p.resume, overrides }, said);
-    },
-    [run],
-  );
+  const patchMessage = useCallback((id: number, p: Partial<Message>) => setMessages((list) => list.map((m) => (m.id === id ? { ...m, ...p } : m))), []);
 
-  const setHandsFreeRef = useRef<(on: boolean) => void>(() => {});
+  /** Everything said or typed comes through here: one request to the model, answered in commands and say lines. */
+  const ask = useCallback(
+    (raw: string, via: "voice" | "text") => {
+      const text = raw.trim();
+      if (!text) return;
+      setHeard(text);
+      trace.add(via === "text" ? "typed" : "final", { text });
+      const now = Date.now();
+      const botId = seq++;
+      const history = toHistory(messagesRef.current);
+      setMessages((list) => [...list, { id: seq++, at: now, role: "user", text, via, status: "done" }, { id: botId, at: now, role: "assistant", text: "", status: "working" }]);
+      setInFlight((n) => n + 1);
+      setCalls((n) => n + 1);
 
-  /** Entry point for both speech and typed commands. `quiet` = came from always-on listening. */
-  const handleText = useCallback(
-    (raw: string, opts: { quiet?: boolean } = {}) => {
-      const said = raw.trim();
-      if (!said) return;
-      setHeard(said);
-      const n = normalize(said);
-      const p = pendingRef.current;
-
-      if (/^(?:stop|pause|turn off|end) (?:listening|the mic|mic|microphone|voice(?: control)?)$/.test(n)) {
-        setHandsFreeRef.current(false);
-        return;
-      }
-      if (/^(?:start|resume|turn on) (?:listening|the mic|mic|microphone|voice(?: control)?)$/.test(n)) {
-        setHandsFreeRef.current(true);
-        return;
-      }
-
-      if (p?.kind === "confirm") {
-        if (YES.test(n)) return run({ ...p.resume, confirmed: true }, said);
-        if (NO.test(n)) {
-          setPending(null);
-          notify("info", "Cancelled");
-          return;
+      const job = async () => {
+        const ctl = new AbortController();
+        current.current = ctl;
+        const results: string[] = [];
+        const issues: string[] = [];
+        const says: string[] = [];
+        const rawLines: string[] = [];
+        const dslLines: string[] = [];
+        let blocked = false;
+        try {
+          trace.add("route", { tool: "model", text, history: history.length });
+          const res = await askIntentStream(
+            { text, canvas: canvasSummary.current, history, mode: meetingRef.current ? "meeting" : "assistant" },
+            {
+              onCommand: (c, dsl) => {
+                if (blocked) return;
+                if (dsl) {
+                  rawLines.push(dsl);
+                  dslLines.push(dsl);
+                }
+                const commands = toCommands([c]);
+                if (!commands.length) return;
+                const outcome = evaluate({ commands, overrides: new Map(), confirmed: false });
+                if (!outcome) return;
+                apply(outcome, true);
+                if (outcome.status === "done") results.push(...outcome.messages);
+                else if (outcome.status === "error") {
+                  issues.push(outcome.message);
+                  notify("error", outcome.message);
+                } else {
+                  blocked = true; // it needs an answer from the speaker first
+                  ctl.abort();
+                }
+                patchMessage(botId, { results: [...results], issues: [...issues], dsl: dslLines.join("\n") });
+              },
+              onSay: (t) => {
+                says.push(t);
+                rawLines.push(`say ${JSON.stringify(t)}`);
+                patchMessage(botId, { text: says.join("\n\n") });
+              },
+            },
+            ctl.signal,
+          );
+          trace.add("llm", { text, ...(res.ok ? { model: res.model, ms: res.ms } : { error: res.error }), dsl: dslLines.join("\n"), say: says.length, ran: results.length });
+          const failed = !res.ok && !blocked && res.code !== "aborted";
+          if (failed && res.code === "not_configured") setLlmModel(null);
+          patchMessage(botId, {
+            status: failed ? "error" : "done",
+            ...(failed ? { error: friendlyLlmError(res.error) } : {}),
+            text: says.join("\n\n"),
+            results,
+            issues,
+            dsl: dslLines.join("\n"),
+            raw: rawLines.join("\n"),
+          });
+          if (results.length && !issues.length) notify("ok", results.join(" · "), true);
+        } finally {
+          if (current.current === ctl) current.current = null;
+          setInFlight((n) => n - 1);
         }
-      }
-      if (p?.kind === "clarify") {
-        if (NO.test(n)) {
-          setPending(null);
-          notify("info", "Cancelled");
-          return;
-        }
-        const num = n.match(/^(?:(?:box|number|shape|the|item) )*(\d+)$/);
-        let choice = num ? p.options.find((o) => o.handle === Number(num[1])) : undefined;
-        if (!choice) {
-          const best = p.options.map((o) => ({ o, s: labelScore(n, o.title) })).sort((a, b) => b.s - a.s)[0];
-          if (best && best.s >= 0.75) choice = best.o;
-        }
-        if (choice) return chooseOption(p, choice.handle, said);
-      }
-
-      const notUnderstood = (reason: string) => {
-        // In always-on mode, background talk is expected: say so quietly and keep the pending question.
-        if (opts.quiet) {
-          notify("info", `Ignored “${said}” (not a command)`);
-          log(said, "Not a command, ignored", false);
-          return;
-        }
-        setPending(null);
-        notify("error", `${reason} Say “help” to see examples.`);
-        log(said, reason, false);
       };
-
-      // 1) Rules: instant, and enough for clear commands.
-      const parsed = parse(said);
-      let ruleOutcome: ExecOutcome | null = null;
-      if (parsed.ok) {
-        ruleOutcome = evaluate({ commands: parsed.commands, overrides: new Map(), confirmed: false });
-        if (!ruleOutcome) return;
-        // Use the rules' result unless they were guessing (or failed) and the language model can do better.
-        if (!llmReady.current || (parsed.confident && ruleOutcome.status !== "error")) return apply(ruleOutcome, said);
-      } else if (!llmReady.current) {
-        return notUnderstood(parsed.reason);
-      }
-
-      // 2) Rules couldn't handle it: ask the language model, then run its commands through the same executor.
-      if (!apiForLlm.current) return;
-      setThinking((t) => t + 1);
-      void askIntent(said, canvasSummary.current).then((res) => {
-        setThinking((t) => t - 1);
-        if (res.ok) {
-          const commands = toCommands(res.commands);
-          if (commands.length) {
-            const outcome = evaluate({ commands, overrides: new Map(), confirmed: false });
-            if (outcome) apply(outcome, said, `via ${res.model}, ${res.ms} ms`);
-            return;
-          }
-          if (ruleOutcome) return apply(ruleOutcome, said);
-          return notUnderstood(`I didn't find a drawing instruction in “${said}”.`);
-        }
-        if (res.code === "not_configured") {
-          llmReady.current = false;
-          setLlmModel(null);
-        }
-        if (ruleOutcome) return apply(ruleOutcome, said);
-        if (opts.quiet) return notUnderstood("");
-        setPending(null);
-        notify("error", res.error);
-        log(said, res.error, false);
-      });
+      chain.current = chain.current.then(job, job);
     },
-    [evaluate, apply, notify, log, chooseOption, canvasSummary],
+    [apply, canvasSummary, evaluate, notify, patchMessage],
   );
+
+  const handleText = useCallback((text: string) => ask(text, "text"), [ask]);
+  const stop = useCallback(() => current.current?.abort(), []);
+  const newConversation = useCallback(() => {
+    current.current?.abort();
+    setMessages([]);
+    setPending(null);
+  }, []);
 
   const confirm = useCallback(
     (yes: boolean) => {
       const p = pendingRef.current;
       if (!p || p.kind !== "confirm") return;
-      if (yes) run({ ...p.resume, confirmed: true }, "yes");
+      if (yes) resume({ ...p.resume, confirmed: true });
       else {
         setPending(null);
         notify("info", "Cancelled");
       }
     },
-    [notify, run],
+    [notify, resume],
   );
 
   const pick = useCallback(
     (handle: number) => {
       const p = pendingRef.current;
-      if (p?.kind === "clarify") chooseOption(p, handle, String(handle));
+      if (p?.kind !== "clarify") return;
+      const overrides = new Map(p.resume.overrides);
+      overrides.set(p.ref, [handle]);
+      resume({ ...p.resume, overrides });
     },
-    [chooseOption],
+    [resume],
   );
 
   const cancelPending = useCallback(() => setPending(null), []);
@@ -299,32 +294,38 @@ export function useVoice(
   // ───────────── speech (browser on-device recognition) ─────────────
 
   const [handsFree, setHandsFreeState] = useState(false);
-  const [hfPhase, setHfPhase] = useState<"waiting" | "hearing" | "processing">("waiting");
   const handsFreeRef = useRef(false);
   const pttWanted = useRef(false);
-  const handleTextRef = useRef(handleText);
-  handleTextRef.current = handleText;
+  const askRef = useRef(ask);
+  askRef.current = ask;
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const apiRef = useRef(api);
   apiRef.current = api;
+  const [hearing, setHearing] = useState(false);
 
   const speech = useMemo(
     () =>
       new OnDeviceSpeech({
         onStatus: (s) => setModel(toModelState(s)),
         onInterim: (t) => {
+          trace.add("interim", { text: t });
           setInterim(t);
-          if (handsFreeRef.current && t) setHfPhase("hearing");
+          setHearing(!!t);
         },
-        onUtterance: (t) => {
+        // The browser calls the sentence finished (a pause): it goes to the assistant as it is.
+        onUtterance: (t, confidence) => {
           setInterim("");
-          setHfPhase("waiting");
-          if (isUsableTranscript(t)) handleTextRef.current(t, { quiet: true });
+          setHearing(false);
+          // Not worth a request: the recogniser was unsure what it heard (a cough, a bump, a breath), or it is nothing but a stray sound.
+          const dropped = lowSignal(t, confidence);
+          if (dropped) {
+            trace.add("final", { text: t, dropped, confidence });
+            return;
+          }
+          askRef.current(t, "voice");
         },
-        onSpeechStart: () => {
-          if (handsFreeRef.current) setHfPhase("hearing");
-        },
+        onSpeechStart: () => setHearing(true),
         onError: (m) => notifyRef.current("error", m),
         // Bias recognition towards labels already on the canvas ("login", "dashboard"…)
         extraPhrases: () => {
@@ -379,12 +380,13 @@ export function useVoice(
     const text = await speech.endUtterance();
     setMode("idle");
     setInterim("");
-    if (!isUsableTranscript(text)) {
+    setHearing(false);
+    if (!text.trim()) {
       notify("info", "I didn't hear anything.");
       return;
     }
-    handleText(text);
-  }, [handleText, micLevel, notify, speech]);
+    ask(text, "voice");
+  }, [ask, micLevel, notify, speech]);
 
   const setHandsFree = useCallback(
     async (on: boolean) => {
@@ -393,8 +395,10 @@ export function useVoice(
         speech.stopContinuous();
         micLevel.stop();
         handsFreeRef.current = false;
+        session.patch({ handsFree: false });
+        trace.add("mic", { alwaysListen: false });
         setHandsFreeState(false);
-        setHfPhase("waiting");
+        setHearing(false);
         setInterim("");
         notify("info", "Stopped listening. Hold M or click the mic to talk.");
         return;
@@ -407,14 +411,25 @@ export function useVoice(
         return;
       }
       handsFreeRef.current = true;
+      session.patch({ handsFree: true });
+      trace.add("mic", { alwaysListen: true });
       setHandsFreeState(true);
-      setHfPhase("waiting");
       void micLevel.start();
-      notify("info", "Always listening. Just speak; say “stop listening” to turn it off.");
+      notify("info", "Always listening. Just speak.");
     },
-    [micLevel, notify, speech],
+    [micLevel, notify, session, speech],
   );
-  setHandsFreeRef.current = (on) => void setHandsFree(on);
+
+  /** Meeting mode: the app listens to people talking to each other and only keeps the diagram in step. Implies always-listen. */
+  const setMeeting = useCallback(
+    (on: boolean) => {
+      localStorage.setItem("vc.meeting", on ? "1" : "0");
+      setMeetingState(on);
+      trace.add("mic", { meeting: on });
+      if (on && !handsFreeRef.current) void setHandsFree(true);
+    },
+    [setHandsFree],
+  );
 
   const toggleListening = useCallback(() => {
     if (handsFreeRef.current) void setHandsFree(false);
@@ -422,16 +437,32 @@ export function useVoice(
     else void startListening();
   }, [setHandsFree, speech, startListening, stopListening]);
 
+  // The history list and the debug report read finished exchanges.
+  const history = useMemo<HistoryEntry[]>(() => {
+    const out: HistoryEntry[] = [];
+    messages.forEach((m, i) => {
+      if (m.role !== "assistant" || m.status === "working") return;
+      const said = messages[i - 1]?.role === "user" ? messages[i - 1].text : "";
+      const result = [m.error, ...(m.results ?? []), ...(m.issues ?? []), m.text].filter(Boolean).join(" · ") || "No action";
+      out.push({ id: m.id, at: m.at, said, result, ok: m.status !== "error" && !(m.issues?.length), ...(m.dsl ? { dsl: m.dsl } : {}) });
+    });
+    return out.slice(-50);
+  }, [messages]);
+
   return {
-    thinking: thinking > 0,
+    busy: inFlight > 0,
     llmModel,
     handsFree,
-    hfPhase,
+    meeting,
+    setMeeting,
+    hfPhase: (inFlight > 0 ? "processing" : hearing ? "hearing" : "waiting") as "waiting" | "hearing" | "processing",
     setHandsFree,
     model,
     mode,
     heard,
     interim,
+    messages,
+    calls,
     pending,
     toast,
     history,
@@ -439,6 +470,8 @@ export function useVoice(
     setHelpOpen,
     micLevel,
     handleText,
+    stop,
+    newConversation,
     startListening,
     stopListening,
     toggleListening,
@@ -469,11 +502,9 @@ function toModelState(s: SpeechStatus): ModelState {
   }
 }
 
-/** Filters out empty results and noise-only transcripts. */
-function isUsableTranscript(text: string): boolean {
-  const t = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
-  if (t.length < 2 && !/^\d$/.test(t)) return false;
-  return !/^(?:um+|uh+|hmm+|mm+|ah+)$/.test(t);
+/** The service's own error, trimmed to something a person can act on. */
+function friendlyLlmError(error: string): string {
+  return error.length > 240 ? `${error.slice(0, 240)}…` : error;
 }
 
 function scrollIntoViewIfNeeded(api: ExcalidrawImperativeAPI, ids: string[]) {

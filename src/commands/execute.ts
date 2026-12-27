@@ -3,8 +3,8 @@ import { containsBox, Draft, SIZES, type Box, type El } from "../scene/draft";
 
 const SIZES_FRAME_W = SIZES.frame.w;
 import type { HandleRegistry } from "../scene/handles";
-import { align, arrange, autoPlaceConnected, distribute, flip, GAP_X, GAP_Y, placeGroup, tidy } from "./layout";
-import { noun, resolve, type SceneNode } from "./resolve";
+import { align, arrange, autoPlaceConnected, distribute, flip, GAP_X, GAP_Y, placeGroup, tidy, untangle } from "./layout";
+import { findPart, noun, resolve, type SceneNode } from "./resolve";
 
 export interface ExecInput {
   elements: readonly El[];
@@ -43,6 +43,8 @@ export type ExecOutcome =
       recent: string[];
       messages: string[];
       actions: SideAction[];
+      /** Icon images the new elements refer to */
+      files?: Array<{ id: string; mimeType: string; dataURL: string; created: number }>;
     }
   | { status: "clarify"; question: string; options: ClarifyOption[]; ref: Ref; resume: ResumeState }
   | { status: "confirm"; question: string; resume: ResumeState }
@@ -78,6 +80,8 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
   let focus: string[] = [];
   // Shapes created without an explicit position: laid out next to what they get connected to.
   const autoPlace: string[] = [];
+  // Shapes that got new arrows this utterance: their diagram is re-laid out if the arrows made a tangle.
+  const connected: string[] = [];
 
   const ctx = () => ({ nodes: draft.nodes(), selected, recent, overrides: resume.overrides });
   const need = (ref: Ref, preferShapes = false): SceneNode[] => {
@@ -222,6 +226,7 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
             if (id) {
               made.push(id);
               newPairs.push([a, b]);
+              connected.push(a, b);
             }
           }
           if (!made.length && !updated.length) throw new Fail(pairs.length ? "Those are already connected." : "I need two different shapes to connect.");
@@ -388,7 +393,10 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
 
         case "relabel": {
           const t = needOne(cmd.target);
-          draft.relabel(t.id, cmd.text);
+          // "replace X with Y" changes just that part of the label (when X is in it); otherwise the whole label becomes the text
+          const current = cmd.find ? draft.labelOf(t.id) : undefined;
+          const hit = current && cmd.find ? findPart(current, cmd.find) : null;
+          draft.relabel(t.id, hit && current ? current.slice(0, hit.start) + cmd.text + current.slice(hit.end) : cmd.text);
           touch([t.id]);
           messages.push(`Labelled ${name(t.id)}`);
           break;
@@ -418,6 +426,86 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
           break;
         }
 
+        case "splice": {
+          const via = (from: string, to: string, make: string) => {
+            const gone = draft.arrowBetween(from, to);
+            if (gone) draft.remove([gone.id]);
+            draft.connect(from, make, undefined, undefined);
+            draft.connect(make, to, undefined, undefined);
+          };
+          let created: string;
+          if (cmd.mode === "between") {
+            const a = needOne(cmd.a);
+            const b = needOne(cmd.b);
+            if (a.id === b.id || a.kind === "arrow" || b.kind === "arrow") throw new Fail("Say two different boxes to put it between.");
+            // The flow may run either way; follow the arrow that exists, else a to b.
+            const [from, to] = !draft.arrowBetween(a.id, b.id) && draft.arrowBetween(b.id, a.id) ? [b, a] : [a, b];
+            created = draft.createShape("rectangle", cmd.label, undefined);
+            const ea = draft.get(from.id)!;
+            const eb = draft.get(to.id)!;
+            const el = draft.get(created)!;
+            const size = { w: el.width, h: el.height };
+            const cx = (ea.x + ea.width / 2 + eb.x + eb.width / 2) / 2;
+            const cy = (ea.y + ea.height / 2 + eb.y + eb.height / 2) / 2;
+            const horizontal = Math.abs(eb.x - ea.x) >= Math.abs(eb.y - ea.y);
+            const pos = avoidOverlap({ x: cx - size.w / 2, y: cy - size.h / 2, ...size }, draft.boxes(new Set([created, draft.boundText(created)?.id ?? ""])), horizontal ? "below" : "right");
+            draft.moveTo(created, pos.x, pos.y);
+            via(from.id, to.id, created);
+            messages.push(`Added “${cmd.label}” between ${name(from.id)} and ${name(to.id)}`);
+          } else {
+            const of = needOne(cmd.of);
+            if (of.kind === "arrow") throw new Fail("Say which box it goes next to.");
+            const incoming = cmd.mode === "before";
+            created = draft.createShape("rectangle", cmd.label, undefined);
+            // the neighbours on that side (boxes joined to it by an arrow)
+            const neighbours = draft.arrowsOf(of.id).flatMap((ar) => {
+              const s = (ar as { startBinding?: { elementId: string } }).startBinding?.elementId;
+              const en = (ar as { endBinding?: { elementId: string } }).endBinding?.elementId;
+              return incoming ? (en === of.id && s ? [s] : []) : s === of.id && en ? [en] : [];
+            });
+            if (neighbours.length) {
+              for (const n of neighbours) {
+                const gone = incoming ? draft.arrowBetween(n, of.id) : draft.arrowBetween(of.id, n);
+                if (gone) draft.remove([gone.id]);
+                if (incoming) draft.connect(n, created, undefined, undefined);
+                else draft.connect(created, n, undefined, undefined);
+              }
+              if (incoming) draft.connect(created, of.id, undefined, undefined);
+              else draft.connect(of.id, created, undefined, undefined);
+              const near = draft.get(neighbours[0])!;
+              const target = draft.get(of.id)!;
+              const el = draft.get(created)!;
+              const size = { w: el.width, h: el.height };
+              const pos = avoidOverlap(
+                { x: (near.x + near.width / 2 + target.x + target.width / 2) / 2 - size.w / 2, y: (near.y + near.height / 2 + target.y + target.height / 2) / 2 - size.h / 2, ...size },
+                draft.boxes(new Set([created, draft.boundText(created)?.id ?? ""])),
+                Math.abs(target.x - near.x) >= Math.abs(target.y - near.y) ? "below" : "right",
+              );
+              draft.moveTo(created, pos.x, pos.y);
+            } else {
+              // nothing connected on that side yet: put it beside and join them
+              placeGroup(draft, [created], of.id, incoming ? "left" : "right");
+              if (incoming) draft.connect(created, of.id, undefined, undefined);
+              else draft.connect(of.id, created, undefined, undefined);
+            }
+            messages.push(`Added “${cmd.label}” ${incoming ? "before" : "after"} ${name(of.id)}`);
+          }
+          touch([created]);
+          break;
+        }
+
+        case "strays": {
+          // Arrows with a loose end: not attached to a shape at one or both ends.
+          const strays = draft.live().filter((e) => e.type === "arrow" && (!(e as { startBinding?: unknown }).startBinding || !(e as { endBinding?: unknown }).endBinding));
+          if (!strays.length) throw new Fail("There are no stray arrows (every arrow is attached at both ends). Tell me which one to remove.");
+          draft.remove(strays.map((e) => e.id));
+          selected = [];
+          selectionTouched = true;
+          focus = [];
+          messages.push(`Removed ${strays.length} stray arrow${strays.length === 1 ? "" : "s"} (loose end)`);
+          break;
+        }
+
         case "tidy": {
           const n = tidy(draft);
           actions.push({ type: "zoomToFit" });
@@ -434,6 +522,8 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
     }
     // Shapes created this utterance without a position go beside what they're connected to.
     if (autoPlace.length) autoPlaceConnected(draft, autoPlace);
+    // New arrows may have made a tangle (an arrow through a shape, crossings): tidy just that diagram.
+    if (connected.length && untangle(draft, connected)) messages.push("Re-arranged the connected shapes so the arrows don't cross them");
   } catch (e) {
     if (e instanceof Clarify) {
       const options = e.candidates
@@ -463,6 +553,7 @@ export function execute(input: ExecInput, resume: ResumeState): ExecOutcome {
     recent,
     messages,
     actions,
+    ...(draft.files.size ? { files: [...draft.files.values()] } : {}),
   };
 }
 
@@ -521,8 +612,9 @@ const dirWord = (d: Direction) => ({ left: "left of", right: "right of", above: 
  * container to fit. Ellipses and diamonds get extra room for their curved edges.
  */
 function placeInside(draft: Draft, containerId: string, childIds: string[]) {
-  const pad = 16;
-  const gap = 10;
+  const pad = 20;
+  const gap = 18;
+  draft.demoteIcon(containerId);
   draft.labelToTop(containerId);
   const label = draft.boundText(containerId);
   const header = label ? label.height + 16 : pad;

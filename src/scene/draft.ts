@@ -1,9 +1,11 @@
 import { convertToExcalidrawElements, FONT_FAMILY, ROUNDNESS } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { SceneNode } from "../commands/resolve";
-import { PALETTE } from "../nlu/lexicon";
+import { PALETTE } from "./palette";
 import type { BoxKind, PropPatch, ShapeKind, StylePatch, TargetKind } from "../nlu/types";
-import { HandleRegistry, isNameable } from "./handles";
+import { ARROW_GAP, arrowStyleOf, edgePoint, endpoints, estimateLabel, shapeArrow, type LabelSize } from "./geometry";
+import { iconFor, TONES, type IconArt } from "../icons/registry";
+import { HandleRegistry, isIconArt, isNameable } from "./handles";
 
 export type El = ExcalidrawElement;
 // Excalidraw elements are readonly unions; ops below read type-specific fields loosely.
@@ -39,7 +41,7 @@ export function resolveColor(c: string, role: "fill" | "stroke"): string {
   return c.trim();
 }
 
-export type ArrowStyle = "straight" | "curved" | "elbow";
+export type { ArrowStyle } from "./geometry";
 
 export interface TextOpts {
   fontSize?: number;
@@ -73,7 +75,6 @@ function smallestContainer(el: El, containers: El[]): El | undefined {
   }
   return best;
 }
-const ARROW_GAP = 6;
 
 export interface Box {
   x: number;
@@ -91,6 +92,8 @@ export class Draft {
   private map = new Map<string, El>();
   private order: string[] = [];
   readonly changed = new Set<string>();
+  /** Image files (icon drawings) created by this draft; the app registers them with Excalidraw. */
+  readonly files = new Map<string, { id: string; mimeType: string; dataURL: string; created: number }>();
 
   constructor(
     elements: readonly El[],
@@ -135,9 +138,9 @@ export class Draft {
   nodes(): SceneNode[] {
     this.handles.sync(this.elements());
     const out: SceneNode[] = [];
-    const containers = this.live().filter(isContainerShape);
+    const containers = this.live().filter((e) => isContainerShape(e) && !isIconArt(e));
     this.elements().forEach((el, order) => {
-      if (el.isDeleted) return;
+      if (el.isDeleted || isIconArt(el)) return;
       if (el.type === "text" && L(el).containerId) return;
       const kind = kindOf(el);
       const textEl = el.type === "text" ? el : this.boundText(el.id);
@@ -167,7 +170,7 @@ export class Draft {
     const parent = this.get(id);
     if (!parent || !isContainerShape(parent)) return [];
     return this.live().filter(
-      (e) => e.id !== id && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId) && containsBox(parent, e),
+      (e) => e.id !== id && !isIconArt(e) && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId) && containsBox(parent, e),
     );
   }
 
@@ -192,7 +195,7 @@ export class Draft {
 
   boxes(exclude: Set<string> = new Set()): Box[] {
     return this.live()
-      .filter((e) => !exclude.has(e.id) && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId))
+      .filter((e) => !exclude.has(e.id) && !isIconArt(e) && e.type !== "arrow" && e.type !== "line" && !(e.type === "text" && L(e).containerId))
       .map((e) => ({ x: e.x, y: e.y, w: e.width, h: e.height }));
   }
 
@@ -226,7 +229,14 @@ export class Draft {
     } else if (shape === "frame") {
       skeleton = { type: "frame", id, x: 0, y: 0, width: SIZES.frame.w, height: SIZES.frame.h, name: label || null, children: [] };
     } else {
-      const size = compact ? COMPACT_SIZE : SIZES[shape as BoxKind];
+      const icon = shape === "rectangle" && !compact ? iconFor(label) : null;
+      if (icon) {
+        this.createIcon(id, handle, icon, label!);
+        if (style) this.applyStyle(id, style);
+        return id;
+      }
+      // boxes drawn inside another are wide enough for their label on one line (up to a limit, then it wraps)
+      const size = compact ? { w: Math.min(280, Math.max(COMPACT_SIZE.w, Math.ceil((label?.length ?? 0) * 9.5) + 32)), h: COMPACT_SIZE.h } : SIZES[shape as BoxKind];
       skeleton = {
         type: shape,
         id,
@@ -251,6 +261,83 @@ export class Draft {
     return id;
   }
 
+  /**
+   * A box shown as an icon: a soft coloured card (what arrows attach to, what is moved and labelled) with a clean line icon
+   * on top and the label underneath. The card grows to fit its label, so text never touches the icon.
+   */
+  private createIcon(id: string, handle: number, icon: IconArt, label: string) {
+    const W = 140;
+    const ICON = 52;
+    const PAD = 14;
+    const GAP = 10;
+    const tone = TONES[icon.tone];
+    const gid = `g-${rand().toString(36)}${Date.now().toString(36)}`;
+    const fileId = `icon-${icon.key}`;
+    if (!this.files.has(fileId)) {
+      const dataURL = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(icon.svg)))}`;
+      this.files.set(fileId, { id: fileId, mimeType: "image/svg+xml", dataURL, created: Date.now() });
+    }
+    const created = convertToExcalidrawElements(
+      [
+        {
+          type: "rectangle",
+          id,
+          x: 0,
+          y: 0,
+          width: W,
+          height: 120,
+          strokeColor: tone.border,
+          backgroundColor: tone.tint,
+          fillStyle: "solid",
+          strokeWidth: 2,
+          roughness: 0,
+          roundness: { type: ROUNDNESS.ADAPTIVE_RADIUS },
+          label: { text: label, fontSize: 16, strokeColor: "#1e1e1e" },
+        },
+        { type: "image", id: `${id}-img`, fileId, status: "saved", x: (W - ICON) / 2, y: PAD, width: ICON, height: ICON },
+      ] as never,
+      { regenerateIds: false },
+    );
+    const host = created.find((e) => e.id === id)!;
+    const text = created.find((e) => e.type === "text");
+    const img = created.find((e) => e.type === "image")!;
+    const textH = text?.height ?? 0;
+    const H = Math.max(110, PAD + ICON + GAP + textH + PAD);
+    this.put({ ...host, height: H, groupIds: [gid], customData: { ...(host.customData ?? {}), handle } } as El);
+    if (text) this.put({ ...text, groupIds: [gid], verticalAlign: "bottom", x: W / 2 - text.width / 2, y: H - textH - PAD } as El);
+    this.put({ ...img, groupIds: [gid], customData: { iconArt: id } } as El);
+  }
+
+  /**
+   * A box that is about to hold other shapes must be an ordinary rectangle: the icon card goes back to a plain box
+   * (its picture is removed, its label returns to the middle).
+   */
+  demoteIcon(id: string) {
+    const art = this.artOf(id);
+    const host = this.get(id);
+    if (!host || !art.length) return;
+    for (const a of art) this.put(bump(a, { isDeleted: true }));
+    this.put(
+      bump(host, {
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        roughness: 1,
+        width: Math.max(host.width, SIZES.rectangle.w),
+        height: SIZES.rectangle.h,
+        groupIds: [],
+      }),
+    );
+    const text = this.boundText(id);
+    if (text) this.put(bump(text, { verticalAlign: "middle", groupIds: [] }));
+    this.centerBoundText(id);
+    this.reroute([id]);
+  }
+
+  /** Drawing elements that belong to the icon box `id`. */
+  private artOf(id: string): El[] {
+    return this.live().filter((e) => (e.customData as { iconArt?: string } | undefined)?.iconArt === id);
+  }
+
   // ───────────────────────── geometry ─────────────────────────
 
   moveBy(id: string, dx: number, dy: number, carryChildren = true) {
@@ -260,6 +347,7 @@ export class Draft {
     const children = carryChildren ? this.childrenOf(id) : [];
     this.put(bump(el, { x: el.x + dx, y: el.y + dy }));
     for (const c of children) this.moveBy(c.id, dx, dy, false);
+    for (const a of this.artOf(id)) this.put(bump(a, { x: a.x + dx, y: a.y + dy }));
     const text = this.boundText(id);
     if (text) this.put(bump(text, { x: text.x + dx, y: text.y + dy }));
     this.reroute([id]);
@@ -280,6 +368,17 @@ export class Draft {
     const patch: Loose = { x: cx - w / 2, y: cy - h / 2, width: w, height: h };
     if (el.type === "text") patch.fontSize = Math.max(8, Math.round(L(el).fontSize * factor));
     this.put(bump(el, patch));
+    for (const a of this.artOf(id)) {
+      const ap: Loose = {
+        x: cx + (a.x - cx) * factor,
+        y: cy + (a.y - cy) * factor,
+        width: a.width * factor,
+        height: a.height * factor,
+      };
+      if (L(a).points) ap.points = L(a).points.map((p: number[]) => [p[0] * factor, p[1] * factor]);
+      if (a.type === "text") ap.fontSize = L(a).fontSize * factor;
+      this.put(bump(a, ap));
+    }
     this.centerBoundText(id);
     this.reroute([id]);
   }
@@ -288,7 +387,8 @@ export class Draft {
     const el = this.get(id);
     const text = this.boundText(id);
     if (!el || !text) return;
-    this.put(bump(text, { x: el.x + el.width / 2 - text.width / 2, y: el.y + el.height / 2 - text.height / 2 }));
+    const y = L(text).verticalAlign === "bottom" ? el.y + el.height - text.height - 6 : el.y + el.height / 2 - text.height / 2;
+    this.put(bump(text, { x: el.x + el.width / 2 - text.width / 2, y }));
   }
 
   // ───────────────────────── arrows ─────────────────────────
@@ -305,6 +405,19 @@ export class Draft {
   /** Arrows A→B and B→A are drawn side by side ("lanes") instead of on top of each other. */
   private laneOf(ar: El): number {
     return Number((ar.customData as { lane?: number } | undefined)?.lane ?? 0);
+  }
+
+  /** The largest label among the arrows between `a` and `b` (either direction), so both lanes use the same gap. */
+  private pairLabel(a: string, b: string, extra?: LabelSize): LabelSize | undefined {
+    let out = extra;
+    for (const ar of this.arrowsOf(a)) {
+      const s = L(ar).startBinding?.elementId;
+      const e = L(ar).endBinding?.elementId;
+      if (!((s === a && e === b) || (s === b && e === a))) continue;
+      const t = this.boundText(ar.id);
+      if (t) out = { w: Math.max(out?.w ?? 0, t.width), h: Math.max(out?.h ?? 0, t.height) };
+    }
+    return out;
   }
 
   isConnected(a: string, b: string): boolean {
@@ -326,7 +439,7 @@ export class Draft {
       this.put(bump(reverse, { customData: { ...(reverse.customData ?? {}), lane: 1 } }));
       this.reroute([b]);
     }
-    const [start, end] = endpoints(ea, eb, lane);
+    const [start, end] = endpoints(ea, eb, lane, "straight", this.pairLabel(a, b, estimateLabel(label)));
     const id = `vc-a-${rand().toString(36)}${Date.now().toString(36)}`;
     const skeleton: Loose = {
       type: "arrow",
@@ -376,21 +489,26 @@ export class Draft {
       for (const ar of this.arrowsOf(id)) {
         if (done.has(ar.id)) continue;
         done.add(ar.id);
-        const pts = L(ar).points as [number, number][];
-        const absStart: [number, number] = [ar.x + pts[0][0], ar.y + pts[0][1]];
-        const absEnd: [number, number] = [ar.x + pts[pts.length - 1][0], ar.y + pts[pts.length - 1][1]];
-        const sEl = L(ar).startBinding ? this.get(L(ar).startBinding.elementId) : undefined;
-        const eEl = L(ar).endBinding ? this.get(L(ar).endBinding.elementId) : undefined;
-        let start = absStart;
-        let end = absEnd;
-        const style = arrowStyleOf(ar);
-        if (sEl && eEl) [start, end] = endpoints(sEl, eEl, this.laneOf(ar), style);
-        else if (sEl) start = edgePoint(sEl, absEnd);
-        else if (eEl) end = edgePoint(eEl, absStart);
-        this.put(bump(ar, shapeArrow(start, end, style)));
-        this.centerArrowLabel(ar.id);
+        this.rerouteArrow(ar);
       }
     }
+  }
+
+  /** Recomputes one arrow's ends from the shapes it is bound to (keeping its lane and style). */
+  rerouteArrow(ar: El) {
+    const pts = L(ar).points as [number, number][];
+    const absStart: [number, number] = [ar.x + pts[0][0], ar.y + pts[0][1]];
+    const absEnd: [number, number] = [ar.x + pts[pts.length - 1][0], ar.y + pts[pts.length - 1][1]];
+    const sEl = L(ar).startBinding ? this.get(L(ar).startBinding.elementId) : undefined;
+    const eEl = L(ar).endBinding ? this.get(L(ar).endBinding.elementId) : undefined;
+    let start = absStart;
+    let end = absEnd;
+    const style = arrowStyleOf(ar);
+    if (sEl && eEl) [start, end] = endpoints(sEl, eEl, this.laneOf(ar), style, this.pairLabel(sEl.id, eEl.id));
+    else if (sEl) start = edgePoint(sEl, absEnd);
+    else if (eEl) end = edgePoint(eEl, absStart);
+    this.put(bump(ar, shapeArrow(start, end, style)));
+    this.centerArrowLabel(ar.id);
   }
 
   /** Re-draws one arrow's path (after a style change) without moving its ends. */
@@ -403,7 +521,7 @@ export class Draft {
     const sEl = L(ar).startBinding ? this.get(L(ar).startBinding.elementId) : undefined;
     const eEl = L(ar).endBinding ? this.get(L(ar).endBinding.elementId) : undefined;
     const style = arrowStyleOf(ar);
-    const [s, e] = sEl && eEl ? endpoints(sEl, eEl, this.laneOf(ar), style) : [start, end];
+    const [s, e] = sEl && eEl ? endpoints(sEl, eEl, this.laneOf(ar), style, this.pairLabel(sEl.id, eEl.id)) : [start, end];
     this.put(bump(ar, shapeArrow(s, e, style)));
     this.centerArrowLabel(arrowId);
   }
@@ -576,8 +694,10 @@ export class Draft {
       out.add(id);
       const t = this.boundText(id);
       if (t) out.add(t.id);
+      for (const a of this.artOf(id)) out.add(a.id);
       for (const c of this.childrenOf(id)) {
         out.add(c.id);
+        for (const a of this.artOf(c.id)) out.add(a.id);
         const ct = this.boundText(c.id);
         if (ct) out.add(ct.id);
       }
@@ -612,6 +732,8 @@ export class Draft {
       };
       delete copy.index; // Excalidraw assigns a fresh z-index
       if (L(el).containerId) copy.containerId = idMap.get(L(el).containerId) ?? null;
+      const art = (el.customData as { iconArt?: string } | undefined)?.iconArt;
+      if (art) copy.customData = { ...(el.customData ?? {}), iconArt: idMap.get(art) ?? art };
       if (isNameable(el)) {
         const handle = this.handles.assign(nid);
         copy.customData = { ...(el.customData ?? {}), handle };
@@ -763,21 +885,14 @@ export class Draft {
   // ───────────────────────── delete ─────────────────────────
 
   /**
-   * Deletes elements and their labels, like Excalidraw: arrows attached to a
-   * deleted shape stay on the canvas, unbound from it. Deleting an arrow
-   * itself (or "everything") removes it.
+   * Deletes elements and their labels. Arrows attached to a deleted shape go with it (and their labels): an arrow that
+   * points at nothing is just a stray line, and by voice nobody can pick it up to clean it. (Excalidraw itself keeps
+   * such arrows, unbound; that suits a mouse, not a voice.) One undo brings everything back.
    */
   remove(ids: string[]) {
     const kill = new Set<string>(ids);
-    for (const id of ids) {
-      for (const ar of this.arrowsOf(id)) {
-        if (kill.has(ar.id)) continue;
-        const patch: Loose = {};
-        if (L(ar).startBinding?.elementId === id) patch.startBinding = null;
-        if (L(ar).endBinding?.elementId === id) patch.endBinding = null;
-        if (Object.keys(patch).length) this.put(bump(ar, patch));
-      }
-    }
+    for (const id of ids) for (const a of this.artOf(id)) kill.add(a.id);
+    for (const id of ids) for (const ar of this.arrowsOf(id)) kill.add(ar.id);
     for (const id of [...kill]) {
       const t = this.boundText(id);
       if (t) kill.add(t.id);
@@ -812,98 +927,3 @@ export function kindOf(el: El): TargetKind | "other" {
 }
 
 // ───────────────────────── geometry helpers ─────────────────────────
-
-const center = (el: El): [number, number] => [el.x + el.width / 2, el.y + el.height / 2];
-
-/** Point on the element's outline in the direction of `toward`, pushed out by the arrow gap. */
-function edgePoint(el: El, toward: [number, number]): [number, number] {
-  const [cx, cy] = center(el);
-  let dx = toward[0] - cx;
-  let dy = toward[1] - cy;
-  if (dx === 0 && dy === 0) dx = 1;
-  const hw = el.width / 2;
-  const hh = el.height / 2;
-  let t: number;
-  if (el.type === "ellipse") t = 1 / Math.sqrt((dx / hw) ** 2 + (dy / hh) ** 2);
-  else if (el.type === "diamond") t = 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh);
-  else t = Math.min(hw / Math.abs(dx || 1e-9), hh / Math.abs(dy || 1e-9));
-  const len = Math.hypot(dx, dy);
-  dx /= len;
-  dy /= len;
-  const r = t * len + ARROW_GAP;
-  return [cx + dx * r, cy + dy * r];
-}
-
-const LANE_OFFSET = 26; // wide enough that two-way arrows' labels don't collide
-
-const arrowStyleOf = (ar: El): ArrowStyle => ((ar.customData as { arrowStyle?: ArrowStyle } | undefined)?.arrowStyle ?? "straight");
-
-/** Points, size and roundness for an arrow from `start` to `end` in the given style. */
-function shapeArrow(start: [number, number], end: [number, number], style: ArrowStyle): Loose {
-  const dx = end[0] - start[0];
-  const dy = end[1] - start[1];
-  let points: [number, number][];
-  let roundness: Loose | null = null;
-  if (style === "curved") {
-    const len = Math.hypot(dx, dy) || 1;
-    const bow = Math.min(80, len * 0.18);
-    points = [
-      [0, 0],
-      [dx / 2 + (-dy / len) * bow, dy / 2 + (dx / len) * bow],
-      [dx, dy],
-    ];
-    roundness = { type: ROUNDNESS.PROPORTIONAL_RADIUS };
-  } else if (style === "elbow") {
-    points = Math.abs(dx) >= Math.abs(dy)
-      ? [
-          [0, 0],
-          [dx / 2, 0],
-          [dx / 2, dy],
-          [dx, dy],
-        ]
-      : [
-          [0, 0],
-          [0, dy / 2],
-          [dx, dy / 2],
-          [dx, dy],
-        ];
-  } else {
-    points = [
-      [0, 0],
-      [dx, dy],
-    ];
-  }
-  const xs = points.map((p) => p[0]);
-  const ys = points.map((p) => p[1]);
-  return { x: start[0], y: start[1], points, roundness, width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
-}
-
-/**
- * Arrow endpoints on the two outlines. `lane` shifts the arrow sideways (to its
- * own left) so that A→B and B→A, both on lane 1, end up side by side.
- */
-function endpoints(a: El, b: El, lane = 0, style: ArrowStyle = "straight"): [[number, number], [number, number]] {
-  let s: [number, number];
-  let e: [number, number];
-  if (style === "elbow") {
-    // Elbow arrows leave and enter through the sides facing each other
-    const [acx, acy] = center(a);
-    const [bcx, bcy] = center(b);
-    const horizontal = Math.abs(bcx - acx) >= Math.abs(bcy - acy);
-    s = horizontal ? edgePoint(a, [acx + Math.sign(bcx - acx || 1) * 1e4, acy]) : edgePoint(a, [acx, acy + Math.sign(bcy - acy || 1) * 1e4]);
-    e = horizontal ? edgePoint(b, [bcx - Math.sign(bcx - acx || 1) * 1e4, bcy]) : edgePoint(b, [bcx, bcy - Math.sign(bcy - acy || 1) * 1e4]);
-  } else {
-    s = edgePoint(a, center(b));
-    e = edgePoint(b, center(a));
-  }
-  if (!lane) return [s, e];
-  const dx = e[0] - s[0];
-  const dy = e[1] - s[1];
-  const len = Math.hypot(dx, dy) || 1;
-  const nx = (-dy / len) * LANE_OFFSET * lane;
-  const ny = (dx / len) * LANE_OFFSET * lane;
-  return [
-    [s[0] + nx, s[1] + ny],
-    [e[0] + nx, e[1] + ny],
-  ];
-}

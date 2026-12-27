@@ -7,6 +7,10 @@ interface Props {
   model: ModelState;
   heard: string;
   interim: string;
+  /** Words already acted on (solid) and words still being spoken (faded). */
+  live: { done: string; tail: string };
+  /** What the words so far would do, before it is committed. */
+  preview: { text: string; ghost: boolean; busy?: boolean } | null;
   thinking: boolean;
   llmModel: string | null;
   pending: Pending | null;
@@ -15,8 +19,13 @@ interface Props {
   handsFree: boolean;
   hfPhase: "waiting" | "hearing" | "processing";
   onToggleHandsFree: () => void;
+  /** Meeting mode: listen to people talking to each other and only draw what they decide. */
+  meeting: boolean;
+  onToggleMeeting: () => void;
   onToggleMic: () => void;
   onSubmitText: (text: string) => void;
+  /** The chat panel has its own text box, so the dock keeps only the mic and status. */
+  hideInput?: boolean;
   onConfirm: (yes: boolean) => void;
   onPick: (handle: number) => void;
   onCancelPending: () => void;
@@ -131,6 +140,9 @@ export function VoiceDock(p: Props) {
             {status.label}
           </div>
           {(p.mode === "idle" && !hf) || (hf && p.hfPhase === "waiting") ? (
+            p.hideInput ? (
+              <div className="vc-heard is-idle">{p.heard ? `Last: “${p.heard}”` : hf ? "Just speak. Type in the chat if you prefer." : "Hold M or click the mic. You can also type in the chat."}</div>
+            ) : (
             <form onSubmit={submit} className="vc-input-row">
               <input
                 ref={inputRef}
@@ -147,9 +159,22 @@ export function VoiceDock(p: Props) {
                 </button>
               )}
             </form>
+            )
           ) : (
             <div className={`vc-heard ${p.interim ? "is-live" : ""}`}>
-              {p.interim || (busy ? "Finishing…" : hf ? "Go ahead… I’ll act when you pause." : "Speak now. Release M or click the mic to finish.")}
+              {p.live.done || p.live.tail ? (
+                <>
+                  {p.live.done && <span className="vc-done">{p.live.done}</span>} <span className="vc-tail">{p.live.tail}</span>
+                </>
+              ) : (
+                p.interim || (busy ? "Finishing…" : hf ? "Go ahead… I’ll act when you pause." : "Speak now. Release M or click the mic to finish.")
+              )}
+            </div>
+          )}
+          {p.preview && (
+            <div className="vc-preview" aria-live="polite">
+              <span className="vc-preview-tag">{p.preview.busy ? "AI" : p.preview.ghost ? "Preview" : "Will do"}</span>
+              {p.preview.text}
             </div>
           )}
         </div>
@@ -168,6 +193,19 @@ export function VoiceDock(p: Props) {
             <span className="vc-switch-thumb" />
           </span>
           Always listen
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={p.meeting}
+          className={`vc-switch ${p.meeting ? "on" : ""}`}
+          onClick={p.onToggleMeeting}
+          title="For meetings: the AI listens to people talking to each other and only draws the design they agree on. It stays silent unless you say its name (canvas)."
+        >
+          <span className="vc-switch-track" aria-hidden="true">
+            <span className="vc-switch-thumb" />
+          </span>
+          Meeting
         </button>
       </div>
 

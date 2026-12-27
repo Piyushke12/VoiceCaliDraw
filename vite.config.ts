@@ -33,5 +33,5 @@ function intentApi(): Plugin {
 
 export default defineConfig({
   plugins: [react(), intentApi()],
-  test: { environment: "node", include: ["src/**/*.test.ts"] },
+  test: { environment: "node", include: ["src/**/*.test.ts", "server/**/*.test.ts"] },
 });

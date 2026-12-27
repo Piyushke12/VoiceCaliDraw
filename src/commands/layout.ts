@@ -3,9 +3,11 @@
 //   (callers on the left, callees on the right), siblings stacked and centred
 // - placeGroup: several shapes moved together stay together
 // - arrange: stack / line up a set of shapes
-// - tidy: layered left-to-right layout of the whole diagram (dagre)
-import dagre from "@dagrejs/dagre";
+// - tidy: layered left-to-right layout of the whole diagram (scene/layoutGraph)
 import type { Direction } from "../nlu/types";
+import { iconFor } from "../icons/registry";
+import { layoutGraph } from "../scene/layoutGraph";
+import { measureLayout, type QEl } from "../scene/quality";
 import { containsBox, isContainerShape, type Box, type Draft, type El } from "../scene/draft";
 
 export const GAP_X = 130; // horizontal space between shapes (room for readable arrows)
@@ -270,28 +272,84 @@ export function arrange(draft: Draft, ids: string[], layout: "row" | "column") {
   moveAll(draft, targets);
 }
 
+/** Lays out boxes with the shared layered layout; a box is a data store when its label names a database, cache or storage. */
+function layoutBoxes(draft: Draft, nodes: El[], edges: Array<[string, string]>) {
+  const hasLabels = draft.live().some((e) => isLinear(e) && !!draft.boundText(e.id));
+  const gn = nodes.map((n) => {
+    const t = draft.boundText(n.id);
+    const label = String(t ? (L(t).originalText ?? L(t).text ?? "") : "");
+    return { id: n.id, w: n.width, h: n.height, store: iconFor(label)?.tone === "green" };
+  });
+  return layoutGraph(gn, edges, { columnGap: hasLabels ? GAP_X + 40 : GAP_X + 20, rowGap: 50, hangGap: 70 });
+}
+
 /** Layered left-to-right layout of all top-level shapes, keeping the diagram's top-left corner in place. */
 export function tidy(draft: Draft): number {
   const nodes = draft
     .live()
     .filter((e) => !isLinear(e) && !isBoundText(e) && isTopLevel(draft, e.id));
   if (nodes.length < 2) return nodes.length;
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 50, ranksep: GAP_X + 20, marginx: 0, marginy: 0 });
-  g.setDefaultEdgeLabel(() => ({}));
-  for (const n of nodes) g.setNode(n.id, { width: n.width, height: n.height });
-  for (const [s, e] of topLevelEdges(draft)) if (g.hasNode(s) && g.hasNode(e)) g.setEdge(s, e);
-  dagre.layout(g);
-
   const before = bbox(nodes);
-  const placed = nodes.map((n) => {
-    const p = g.node(n.id) as { x: number; y: number };
-    return { id: n.id, x: p.x - n.width / 2, y: p.y - n.height / 2 };
-  });
+  const placed = layoutBoxes(draft, nodes, topLevelEdges(draft));
   const minX = Math.min(...placed.map((p) => p.x));
   const minY = Math.min(...placed.map((p) => p.y));
   moveAll(draft, placed.map((p) => ({ id: p.id, x: before.x + p.x - minX, y: before.y + p.y - minY })));
   return nodes.length;
+}
+
+/**
+ * After new connections: if arrows now run through shapes or cross each other, re-lay out just the connected part of
+ * the diagram (layered, left to right), keeping its top-left corner where it was. Other parts are not moved, except
+ * that the re-laid-out part steps below them if it would land on top of one. A diagram that is already clean is left alone.
+ * Returns how many shapes were moved into place.
+ */
+export function untangle(draft: Draft, seedIds: string[]): number {
+  const edges = topLevelEdges(draft);
+  const seeds = seedIds.map((id) => topLevelOf(draft, id)).filter((id) => draft.get(id));
+  if (!seeds.length) return 0;
+  // the connected part (arrows in either direction) around the shapes that were just connected
+  const part = new Set<string>(seeds);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [s, e] of edges) {
+      if (part.has(s) !== part.has(e)) {
+        part.add(s);
+        part.add(e);
+        grew = true;
+      }
+    }
+  }
+  if (part.size < 3) return 0; // two shapes side by side cannot tangle
+  const live = draft.live();
+  // only act when this part really is tangled
+  const q = measureLayout(live as unknown as QEl[]);
+  const mine = new Set(live.filter((e) => isLinear(e) && [L(e).startBinding?.elementId, L(e).endBinding?.elementId].some((id) => id && part.has(topLevelOf(draft, id)))).map((e) => e.id));
+  const tangled = q.problems.some((p) => (p.kind === "throughBox" || p.kind === "crossing" || p.kind === "overlap") && p.ids.some((id) => mine.has(id) || part.has(id)));
+  if (!tangled) return 0;
+
+  const nodes = [...part].map((id) => draft.get(id)!).filter(Boolean);
+  const before = bbox(nodes);
+  const raw = layoutBoxes(
+    draft,
+    nodes,
+    edges.filter(([s, e]) => part.has(s) && part.has(e)),
+  ).map((p) => ({ ...p, w: draft.get(p.id)!.width, h: draft.get(p.id)!.height }));
+  const minX = Math.min(...raw.map((p) => p.x));
+  const minY = Math.min(...raw.map((p) => p.y));
+  let placed = raw.map((p) => ({ ...p, x: before.x + p.x - minX, y: before.y + p.y - minY }));
+  // keep clear of everything that is not part of this diagram
+  const others = live.filter((e) => !isLinear(e) && !isBoundText(e) && isTopLevel(draft, e.id) && !part.has(e.id));
+  const hits = (ps: typeof placed) => {
+    const b = { x: Math.min(...ps.map((p) => p.x)), y: Math.min(...ps.map((p) => p.y)), w: Math.max(...ps.map((p) => p.x + p.w)) - Math.min(...ps.map((p) => p.x)), h: Math.max(...ps.map((p) => p.y + p.h)) - Math.min(...ps.map((p) => p.y)) };
+    return others.some((o) => overlaps(b, { x: o.x, y: o.y, w: o.width, h: o.height }, 40));
+  };
+  if (others.length && hits(placed)) {
+    const bottom = Math.max(...others.map((o) => o.y + o.height));
+    const top = Math.min(...placed.map((p) => p.y));
+    placed = placed.map((p) => ({ ...p, y: p.y - top + bottom + GAP_Y }));
+  }
+  moveAll(draft, placed.map((p) => ({ id: p.id, x: p.x, y: p.y })));
+  return placed.length;
 }
 
 // ───────── Excalidraw's align / distribute / flip ─────────

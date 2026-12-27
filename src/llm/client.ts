@@ -1,21 +1,66 @@
-import { prettyLabel } from "../nlu/parse";
 import type { Command, Placement, Ref, StylePatch, TargetKind, PropPatch } from "../nlu/types";
-import type { IntentRequest, IntentResponse, LlmCommand } from "./types";
+import type { IntentRequest, LlmCommand } from "./types";
 
-/** Asks the server's LLM endpoint to interpret a sentence. */
-/** Sends the sentence plus the live canvas summary (see sceneSummary.ts). */
-export async function askIntent(text: string, canvas: string[], signal?: AbortSignal): Promise<IntentResponse> {
-  const body: IntentRequest = { text, canvas };
+export type StreamResult =
+  | { ok: true; count: number; model: string; ms: number }
+  | { ok: false; error: string; code: "not_configured" | "bad_request" | "upstream" | "timeout" | "aborted"; count: number };
+
+export interface StreamHandlers {
+  /** One drawing command, as soon as the model has finished writing its line. */
+  onCommand: (c: LlmCommand, dsl?: string) => void;
+  /** One `say` line: something the assistant tells the speaker. */
+  onSay: (text: string) => void;
+}
+
+/**
+ * Sends what was said, the canvas and the last few turns of the conversation. The server streams NDJSON lines back:
+ * commands run while the rest is still being written, `say` lines go to the chat.
+ */
+export async function askIntentStream(req: IntentRequest, h: StreamHandlers, signal?: AbortSignal): Promise<StreamResult> {
+  let count = 0;
   try {
-    const res = await fetch("/api/intent", {
+    const res = await fetch("/api/intent?stream=1", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(req),
       signal,
     });
-    return (await res.json()) as IntentResponse;
+    if (!res.body) return { ok: false, code: "upstream", error: "No response stream.", count };
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let result: StreamResult | null = null;
+    const handle = (line: string) => {
+      if (!line.trim()) return;
+      const msg = JSON.parse(line) as
+        | { type: "command"; command: LlmCommand; dsl?: string }
+        | { type: "say"; text: string }
+        | { type: "done"; model: string; ms: number }
+        | { type: "error"; code: "not_configured" | "bad_request" | "upstream" | "timeout"; error: string };
+      if (msg.type === "command") {
+        count++;
+        h.onCommand(msg.command, msg.dsl);
+      } else if (msg.type === "say") {
+        count++;
+        h.onSay(msg.text);
+      } else if (msg.type === "done") result = { ok: true, count, model: msg.model, ms: msg.ms };
+      else result = { ok: false, code: msg.code, error: msg.error, count };
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        handle(buf.slice(0, nl));
+        buf = buf.slice(nl + 1);
+      }
+    }
+    if (buf.trim()) handle(buf);
+    return result ?? { ok: false, code: "upstream", error: "The answer ended early.", count };
   } catch (e) {
-    return { ok: false, code: "upstream", error: `Couldn't reach the language model: ${String((e as Error).message ?? e)}` };
+    if ((e as Error)?.name === "AbortError") return { ok: false, code: "aborted", error: "Stopped.", count };
+    return { ok: false, code: "upstream", error: `Couldn't reach the language model: ${String((e as Error).message ?? e)}`, count };
   }
 }
 
@@ -102,7 +147,7 @@ export function toCommands(list: LlmCommand[]): Command[] {
       c.position && DIRS.has(c.position) ? { dir: c.position, ...(c.relative_to && toRef(c.relative_to) ? { of: toRef(c.relative_to)! } : {}) } : undefined;
     switch (c.action) {
       case "create": {
-        const labels = (c.labels ?? []).map((l) => String(l).trim()).filter(Boolean).map(prettyLabel);
+        const labels = (c.labels ?? []).map((l) => String(l).trim()).filter(Boolean);
         const count = Math.max(labels.length, Math.round(c.count ?? 0), 1);
         const style = styleOf(c);
         out.push({ type: "create", shape: c.shape ?? "rectangle", count, labels, style: Object.keys(style).length ? style : undefined, placement, layout: c.layout ?? "row" });
@@ -118,7 +163,7 @@ export function toCommands(list: LlmCommand[]): Command[] {
           out.push({
             type: "connect",
             chain: [from, to],
-            label: c.arrow_label ? prettyLabel(c.arrow_label) : undefined,
+            label: c.arrow_label ? c.arrow_label.trim() : undefined,
             style: c.stroke_style ? { strokeStyle: c.stroke_style } : undefined,
             ...(c.both_ways ? { bothWays: true } : {}),
           });
@@ -182,7 +227,7 @@ export function toCommands(list: LlmCommand[]): Command[] {
         if (c.background_color || c.grid !== undefined || c.theme) out.push({ type: "canvas", background: c.background_color, grid: c.grid, theme: c.theme });
         break;
       case "relabel":
-        if (target && c.text?.trim()) out.push({ type: "relabel", target, text: prettyLabel(c.text) });
+        if (target && c.text?.trim()) out.push(c.find?.trim() ? { type: "relabel", target, text: c.text.trim(), find: c.find.trim() } : { type: "relabel", target, text: c.text.trim() });
         break;
       case "resize":
         if (target && c.factor && c.factor > 0) out.push({ type: "resize", target, factor: c.factor });
@@ -203,6 +248,9 @@ export function toCommands(list: LlmCommand[]): Command[] {
         break;
       case "tidy":
         out.push({ type: "tidy" });
+        break;
+      case "strays":
+        out.push({ type: "strays" });
         break;
       case "zoom_to_fit":
         out.push({ type: "zoomToFit" });
