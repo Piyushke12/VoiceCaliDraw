@@ -1,50 +1,76 @@
 # Voice Canvas
 
-Voice-controlled diagramming on top of [Excalidraw](https://github.com/excalidraw/excalidraw).
-Speech recognition and command parsing run entirely in the browser. There is no backend.
+A voice-controlled whiteboard on top of [Excalidraw](https://github.com/excalidraw/excalidraw).
+Talk (or type) and it draws: "we have a client, a gateway and a server, client calls gateway, put a database under the server".
+Edit by hand any time; Excalidraw works exactly as it normally does.
+
+## How it works
+
+**Every input goes to a language model.** There are no local rules, regexes or fallbacks that guess intent.
+
+1. **Listen.** Chrome's on-device speech recognition (`processLocally: true`) turns speech into text. Audio never leaves the machine.
+   Coughs and noise are dropped before any request (too short, or low recogniser confidence).
+2. **Ask.** One request per utterance: the new text, the current canvas, and the last few turns (what you said and what the model answered).
+3. **Answer in a small DSL.** The model replies with plain lines such as `add server`, `connect client to server`, `tidy`, plus `say "..."` lines that appear in the chat.
+4. **Draw.** A deterministic executor applies the lines as they stream in. Unknown references are rejected, not guessed. Each utterance is one undo step shared with mouse edits.
+
+Prompts and examples are in [`PROMPTS.md`](PROMPTS.md) (regenerate with `npm run prompts`).
+
+## Features
+
+- **Voice or typing**, push-to-talk (hold **M**) or **Always listen**.
+- **Chat** with the assistant: it can answer questions and ask for clarification; destructive actions ask for confirmation.
+- **Meeting mode**: for listening to people talk to each other. The model stays silent unless addressed by name and only draws the design the group agrees on.
+- **Icons**: when a box is named "Server", "Redis", "Queue", etc., it becomes a card with a matching line icon (41 Lucide icons, tinted by role). Anything unrecognised stays a plain rectangle. The model never sees the icon list.
+- **Tidy**: "tidy up" lays the diagram out left to right, lines up one-to-one chains so arrows are straight, and hangs databases and caches under the service that uses them.
+- **Session report**: copy the whole session (turns, DSL, results, trace) for debugging.
+- Autosave to IndexedDB.
 
 ## Run
 
 ```bash
 npm install        # also copies Excalidraw fonts into public/
 npm run dev        # http://localhost:5173
-npm test           # parser + resolver unit tests
-npm run build      # static site in dist/
+npm test           # unit tests
+npm run build      # type-check + static build in dist/
 ```
 
-Speech recognition uses the browser's **on-device** engine (Web Speech API with `processLocally: true`), so
-audio never leaves the machine and the app ships no speech model. It needs **desktop Chrome**; the first use
-installs Chrome's English speech pack once. Browsers without on-device recognition (Edge, Firefox, Safari)
-can still use typed commands. Hosting needs HTTPS for the microphone.
+Needs **desktop Chrome** for voice (the first use installs Chrome's English speech pack once). Other browsers can use typed input.
+Hosting needs HTTPS for the microphone.
 
-Click the mic or **hold M** and speak, or type in the command box. Turn on **Always listen** to keep the mic open;
-each utterance runs when you pause (“stop listening” turns it off). Say “help” for examples.
+## Configure the model
 
-## Layout
+Create `.env.local` (git-ignored):
+
+```
+GEMINI_API_KEY=...            # Google AI Studio key
+GEMINI_MODEL=...              # optional, default gemini-3.5-flash-lite
+```
+
+Any OpenAI-compatible endpoint can be added or used instead with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
+(optional `LLM_NAME`, `LLM_EXTRA_BODY`); `INTENT_PROVIDERS` sets the order and `INTENT_HEDGE_MS` the delay before a backup provider is tried.
+The server re-reads `.env.local` on each request, so no restart is needed.
+
+The key is only read by `server/` (served at `/api/intent` by Vite's dev and preview server) and is never bundled into browser code.
+Mind your provider's rate limits: the free Gemini tier is small, and every utterance is a request.
+
+## Code map
 
 | Path | Responsibility |
 |---|---|
-| `src/speech/` | On-device speech recognition (push-to-talk and always-listen), biased towards command words and canvas labels |
-| `src/audio/` | Mic level meter for the waveform |
-| `src/nlu/` | Deterministic parser: normalize → split clauses → typed `Command[]` |
-| `src/commands/resolve.ts` | “it”, “box 3”, “the red one”, “login” → elements; asks when ambiguous |
-| `src/commands/execute.ts` | Runs one utterance atomically against a draft; placement and overlap avoidance |
-| `src/scene/` | The only Excalidraw-specific code: element creation, arrows/bindings, rerouting, stable numbers |
-| `src/storage/` | IndexedDB autosave (Dexie) |
-| `src/ui/` | Voice dock, number badges, history panel, help |
+| `server/` | `/api/intent`: system prompt, examples, Meeting rules, provider calls and hedging, validation of model output |
+| `src/voice/` | `useVoice`: one request per input, streaming answer, executing commands, chat messages, speech wiring |
+| `src/speech/` | On-device recognition, noise/low-signal filter |
+| `src/llm/` | Client for `/api/intent`, canvas summary sent to the model |
+| `src/dsl/` | Parser for the model's line DSL |
+| `src/commands/` | Resolves references and executes commands atomically; layout (tidy, untangle) |
+| `src/scene/` | The only Excalidraw-specific code: elements, arrows and bindings, stable numbers, `layoutGraph` (pure layout) |
+| `src/icons/` | Label to icon matching and the icon registry (`public/library/icons.json`, built by `scripts/build-icon-pack.cjs`) |
+| `src/chat/`, `src/ui/` | Chat panel, voice dock, help |
+| `src/storage/` | IndexedDB autosave |
+| `scripts/meeting/` | Meeting transcripts for testing (a synthetic one, and real excerpts from a CC0 dataset) with a script to play them aloud |
 
-Each utterance is applied with a single `updateScene` call, so it is one step on
-Excalidraw's own undo stack, shared with mouse edits.
+## Testing a meeting
 
-## Natural-language understanding (optional, Gemini)
-
-Clear commands are handled instantly by the built-in rules. Anything they don't understand
-("we have a server, then client and gateway call server") is sent **as text** to Gemini through the
-local dev server, which returns structured commands that run through the same executor (one undo step).
-
-1. Put your Google AI Studio key in `.env.local` (git-ignored): `GEMINI_API_KEY=...`
-2. Optionally set `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
-3. Reload the page. No restart is needed; the server re-reads `.env.local` on each request.
-
-The key is only read by `server/intent.ts` (served at `/api/intent` by Vite's dev/preview server);
-it is never bundled into browser code. Audio still never leaves the device.
+`scripts/meeting/play.ps1` reads a transcript aloud with a different voice per speaker so the app can "listen" through the mic.
+`scripts/meeting/real/` holds anonymised excerpts from the Software Maintenance Meetings dataset (Zenodo 8393411, CC0).
