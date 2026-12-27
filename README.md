@@ -4,6 +4,10 @@ A voice-controlled whiteboard on top of [Excalidraw](https://github.com/excalidr
 Talk (or type) and it draws: "we have a client, a gateway and a server, client calls gateway, put a database under the server".
 Edit by hand any time; Excalidraw works exactly as it normally does.
 
+![Voice Canvas demo: typing a description draws a diagram with icons, then "tidy this up" lays it out](docs/demo.gif)
+
+The demo shows typed input; voice goes through the same path.
+
 ## How it works
 
 **Every input goes to a language model.** There are no local rules, regexes or fallbacks that guess intent.
