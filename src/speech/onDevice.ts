@@ -25,7 +25,7 @@ export type SpeechStatus =
 /* Minimal typings: these APIs are newer than TypeScript's DOM lib. */
 interface SRResultList {
   length: number;
-  [i: number]: { isFinal: boolean; length: number; [j: number]: { transcript: string } };
+  [i: number]: { isFinal: boolean; length: number; [j: number]: { transcript: string; confidence?: number } };
 }
 interface SRInstance extends EventTarget {
   lang: string;
@@ -56,8 +56,8 @@ export interface SpeechCallbacks {
   onStatus: (s: SpeechStatus) => void;
   /** Words recognised so far in the current utterance (updates while speaking). */
   onInterim: (text: string) => void;
-  /** One finished utterance in always-listen mode. */
-  onUtterance: (text: string) => void;
+  /** One finished utterance in always-listen mode, with the recogniser's confidence (0-1) when it gives one. */
+  onUtterance: (text: string, confidence?: number) => void;
   onSpeechStart: () => void;
   onError: (message: string) => void;
   /** Extra phrases to bias towards, e.g. labels currently on the canvas. */
@@ -146,7 +146,7 @@ export class OnDeviceSpeech {
         const text = r[0]?.transcript?.trim() ?? "";
         if (!text) continue;
         if (r.isFinal) {
-          if (this.mode === "continuous") this.cb.onUtterance(text);
+          if (this.mode === "continuous") this.cb.onUtterance(text, r[0]?.confidence);
           else this.finals.push(text);
         } else {
           interim += (interim ? " " : "") + text;

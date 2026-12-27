@@ -19,6 +19,7 @@ export type LlmAction =
   | "redo"
   | "arrange"
   | "tidy"
+  | "strays"
   | "change_type"
   | "duplicate"
   | "group"
@@ -94,6 +95,8 @@ export interface IntentRequest {
   text: string;
   /** One line per element, e.g. `#2 rectangle "Login" fill=blue [selected]`. */
   canvas: string[];
+  /** The last few turns: what the speaker said, and what the assistant answered (its DSL and say lines). */
+  history?: Array<{ role: "user" | "assistant"; text: string }>;
 }
 
 export type IntentResponse =

@@ -1,4 +1,4 @@
-import { PALETTE } from "../nlu/lexicon";
+import { PALETTE } from "../scene/palette";
 import type { ColorName, Ref, TargetKind } from "../nlu/types";
 
 /** Engine-agnostic view of one addressable element. */

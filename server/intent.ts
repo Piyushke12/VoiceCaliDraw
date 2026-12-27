@@ -2,14 +2,14 @@
 // canvas summary into structured commands using Gemini. The API key lives only
 // here (read from .env.local); the browser calls POST /api/intent.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { collect, hedged, hedgeMs, NOT_CONFIGURED, providersFromEnv, type Provider, type Turn } from "./providers";
+import { checkCommands } from "./validate";
 import { compileDsl, compileLine, DSL_REFERENCE, printCommands } from "../src/dsl/dsl";
 import type { IntentRequest, IntentResponse, LlmCommand } from "../src/llm/types";
 
-const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const TIMEOUT_MS = 10_000;
 
-export const SYSTEM_PROMPT = `You turn one spoken instruction for a whiteboard diagramming app into commands, written in a small line language (its reference is at the end).
+export const SYSTEM_PROMPT = `You are the assistant inside a voice-driven whiteboard diagramming app. The speaker talks (speech recognition) or types. You are given the recent conversation (what they said and what you answered), the canvas, and what they just said. You answer with drawing commands, written in a small line language (its reference is at the end), and with say lines when you need to talk to them.
 
 The canvas is given as one line per element:
   #7  rectangle "Client"       x=100 y=80  w=220 h=160
@@ -24,6 +24,9 @@ The text comes from speech recognition and may contain recognition errors. Infer
 - "to"/"two"/"too" may be 2, "for" may be 4, "won" may be 1, run-together digits like "223" may mean "2 to 3".
 - "right" may mean "write", "level" may mean "label", "and a box" may mean "add a box".
 - Small words in front of a name on the canvas are often a mis-heard "on": "noun client", "one client", "on the client" all mean "on Client". Don't discard a sentence just because its first word is odd; if it mentions something that is on the canvas, work out what was meant. Words that sound like canvas names are probably those names ("chunk bait" ≈ "chunk by"). Output none only when no instruction can be recovered at all.
+- A first sentence that starts "iphone 2 design", "I phone design", "eye want to design" is a mis-heard "I want to design …": the words after it are the real subject. Never draw "iPhone 2 Design" as a box. Likewise "male" / "mail" in a list of channels is "email" ("male phone SMS" = Email, Mobile Phone, SMS).
+- Talk ABOUT the diagram ("bottlenecks in this design", "this design is missing X", "tell me the risks", "is this correct") is a question for you, not a box: answer with say lines (see "Talking back").
+- "move that / move these / put them into <X>" refers to the things the speaker just listed or named; move exactly those into X (position inside).
 
 People often narrate a diagram instead of giving commands:
 - "we have a server", "there is a DB", "then we have client and gateway" → create a box for each named thing.
@@ -37,6 +40,13 @@ People often narrate a diagram instead of giving commands:
 - Describing a process ("split the file into chunks, then upload them in parallel to storage") → the steps are elements connected in order (A -> B -> C), the last arrow going to the system they send to. Keep the steps inside the thing that performs them (in=).
 - Delete only what the words clearly name. If nothing on the canvas matches what the speaker wants deleted, output none instead of deleting something loosely related.
 - Replacing wording in an existing label ("replace chunk by chunk with each chunk", "change X to Y in the label") changes only that part: = target find="chunk by chunk" text="each chunk". Without find=, text= replaces the whole label.
+
+Talking back:
+- say "text" shows a message to the speaker in the chat panel. Use it to answer questions, to discuss or critique the design like a senior architect (concrete, 2-6 sentences, name the components on the canvas), to ask one short clarifying question, or to explain why you did not draw something. Several say lines are fine; put drawing commands first, then say lines.
+- Do not say anything for a plain drawing instruction: the app already shows what changed.
+- If they only ask for advice, do not draw; offer it ("want me to sketch that?"). If they ask you to draw or fix something, draw it.
+- Lines starting with # in your earlier answers are notes from the app about what it could not do; never write such lines yourself, and do not repeat a command that failed unless the situation changed.
+- Never claim you drew or changed something you did not write as a command. Layout (positions, spacing) is done by the app, so do not try to place things unless the speaker says where.
 
 References (in any list, and after in= right= left= above= below=):
 - An existing element: #N. Resolve names using labels AND containment: "Gateway's private key" is the "Private Key" that is inside the Gateway, not one inside another box.
@@ -53,6 +63,8 @@ Rules:
 - Two-way: "A and B talk to each other", "connect A and B both ways", "bidirectional" → "A" <-> "B" (two arrows). If the two directions carry different text ("request"/"response"), write two separate arrows with their own label=. "They exchange / share / send data as X", "in the form of X", "carrying X" → that X is the label= on every arrow it describes (with <-> both arrows get it).
 - mv: several elements moved together ("move client and gateway to the other side of server") is ONE mv statement listing all of them; the app keeps them together as a stack. "The other side of X" = the side of X opposite to where they are now (use x coordinates).
 - arrange: "below each other"/"stacked"/"vertically" → layout=column; "side by side"/"in a row" → layout=row.
+- strays: removes arrows that have a loose end (shown as "(loose end)" in the canvas list). Use it for "remove the unnecessary / useless / stray / broken / dangling / incorrect arrows" when no arrow is named. NEVER delete an arrow that is attached at both ends unless the speaker names both of its ends.
+- dup copies an element exactly; use it only when asked to duplicate or copy. "Separate X for each kind" means new, individually labelled elements.
 - tidy: for "tidy up", "clean up the layout", "arrange everything nicely", "make it neat".
 - Don't add placement to create statements just to keep things apart: the app automatically places new elements beside what they connect to (callers on the left, callees on the right). "near X"/"next to X" → right=X. "to X"/"into X"/"in X" → in=X. nudge: dir= (left right above below) plus amount= in pixels.
 - Text on a line/arrow/connection ("write X on the line from A to B", "data from A to B travels as X", "the arrow between A and B should say X") → = #A~>#B text="X". If no arrow exists yet, write the arrow with label="X".
@@ -68,11 +80,11 @@ Everything Excalidraw can do is available:
 - group/ungroup/lock/unlock/front/back/forward/backward/dup/frame/align/distribute/flip take the elements to act on ("group Client" groups it with everything inside it).
 - canvas sets the whole canvas background, grid and theme.
 Only write the options the speaker actually asked for; never copy options from the examples.
-If the text is not an instruction for the canvas (chatter, complaints, noise), output exactly: none
+If the text is background conversation that is not meant for you (chatter between people, noise, a half-heard word), output exactly: none. A bare reply like "yes", "sure", "go ahead" refers to what you just offered in the conversation: do it; if nothing was offered, output none. Never guess a canvas-wide action (tidy, clear, arrange, delete) the speaker did not clearly ask for.
 
 ${DSL_REFERENCE}`;
 
-export const EXAMPLES: Array<{ canvas: string[]; text: string; out: { commands: LlmCommand[] } }> = [
+export const EXAMPLES: Array<{ canvas: string[]; text: string; out: { commands: LlmCommand[]; say?: string[] } }> = [
   {
     canvas: ["selected: none"],
     text: "we have a server",
@@ -138,6 +150,49 @@ export const EXAMPLES: Array<{ canvas: string[]; text: string; out: { commands: 
       commands: [
         { action: "move", targets: ["#15"], position: "inside", relative_to: "#11" },
         { action: "move", targets: ["#13"], position: "right", relative_to: "#7" },
+      ],
+    },
+  },
+  {
+    canvas: ["selected: none"],
+    text: "iphone 2 design a notification system",
+    out: { commands: [{ action: "create", shape: "rectangle", labels: ["Notification System"] }] },
+  },
+  {
+    canvas: [
+      '#8   rectangle "Worker"        x=800 y=100 w=240 h=200',
+      '#10  rectangle "Providers"     x=830 y=160 w=180 h=60   inside #8',
+      '#3   rectangle "Email"         x=100 y=400 w=140 h=44',
+      '#4   rectangle "Mobile Phone"  x=260 y=400 w=140 h=44',
+      '#5   rectangle "SMS"           x=420 y=400 w=140 h=44',
+      "selected: none",
+    ],
+    text: "and these providers can be male phone SMS so you can move that to worker",
+    out: { commands: [{ action: "move", targets: ["#3", "#4", "#5"], position: "inside", relative_to: "#8" }] },
+  },
+  {
+    canvas: ['#6  rectangle "Backend"  x=100 y=100 w=180 h=80', '#7  rectangle "Queue"  x=400 y=100 w=180 h=80', "selected: none"],
+    text: "bottlenecks in this design",
+    out: { commands: [], say: ["The Queue is the main risk: if the Backend produces faster than it is consumed, it grows without limit and everything behind it stalls.", "Add retries with a dead-letter queue and consider more than one consumer. Want me to sketch that?"] },
+  },
+  {
+    canvas: ['#6  rectangle "Backend"  x=100 y=100 w=180 h=80', '#8  rectangle "Worker"  x=700 y=100 w=180 h=80', '#14  rectangle "Queue"  x=400 y=100 w=180 h=80', "arrow #6 -> #14", "arrow #14 -> #8", "arrow #6 -> (loose end)", "arrow (loose end) -> #8", "selected: none"],
+    text: "remove arrows which are incorrectly pointing",
+    out: { commands: [{ action: "strays" }] },
+  },
+  {
+    canvas: ['#6  rectangle "Backend"  x=100 y=100 w=180 h=80', '#14  rectangle "Queue"  x=400 y=100 w=180 h=80', "arrow #6 -> #14", "selected: none"],
+    text: "remove the unnecessary arrows",
+    out: { commands: [], say: ["Every arrow is attached at both ends, so I can't tell which one is unnecessary. Which one should go?"] },
+  },
+  {
+    canvas: ["selected: none"],
+    text: "let's design a notification system: a backend that triggers email, SMS and push through their own queues, and a worker that picks them up",
+    out: {
+      commands: [
+        { action: "create", shape: "rectangle", labels: ["Backend", "Email Queue", "SMS Queue", "Push Queue", "Worker"] },
+        { action: "connect", from: ["Backend"], to: ["Email Queue", "SMS Queue", "Push Queue"] },
+        { action: "connect", from: ["Email Queue", "SMS Queue", "Push Queue"], to: ["Worker"] },
       ],
     },
   },
@@ -230,9 +285,6 @@ export function canvasBlock(canvas: string[]): string {
   return `Canvas:${shapes.length ? "" : " (empty)"}\n${canvas.join("\n")}`;
 }
 
-let client: GoogleGenAI | null = null;
-let clientKey = "";
-
 /** Gemini sometimes answers "503 high demand" / 429 for a moment; a short retry almost always gets through. */
 export const isTransient = (e: unknown) => /\b(?:503|429|500)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|ECONNRESET|fetch failed/i.test(String((e as Error)?.message ?? e));
 
@@ -247,8 +299,39 @@ export async function retryTransient<T>(fn: () => Promise<T>, canRetry: () => bo
   }
 }
 
+/** What the status endpoint reports: is any model configured, and which one answers first. */
 export function intentConfig(env: Record<string, string | undefined>) {
-  return { apiKey: env.GEMINI_API_KEY?.trim() ?? "", model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL };
+  const providers = providersFromEnv(env);
+  return { configured: providers.length > 0, model: providers[0]?.label ?? "", providers: providers.map((p) => p.label) };
+}
+
+/** What one answer looks like as text: the commands, then the say lines. */
+export function printAnswer(commands: LlmCommand[], say: string[] = []): string {
+  return [printCommands(commands), ...say.map((t) => `say ${JSON.stringify(t)}`)].filter(Boolean).join("\n") || "none";
+}
+
+/** The examples as conversation turns, then the recent conversation, then the new request (the canvas is only attached to the newest one). */
+export function intentTurns(canvas: string[], text: string, history: HistoryTurn[] = []): Turn[] {
+  return [
+    ...EXAMPLES.flatMap((ex): Turn[] => [
+      { role: "user", text: `${canvasBlock(ex.canvas)}\n\nSaid: ${ex.text}` },
+      { role: "model", text: printAnswer(ex.out.commands, ex.out.say) },
+    ]),
+    ...history.map((h): Turn => (h.role === "user" ? { role: "user", text: `Said: ${h.text.trim()}` } : { role: "model", text: h.text.trim() || "none" })),
+    { role: "user", text: `${canvasBlock(canvas)}\n\nSaid: ${text.trim()}` },
+  ];
+}
+
+const validRequest = (req: IntentRequest) =>
+  typeof req?.text === "string" && !!req.text.trim() && req.text.length <= 2000 && Array.isArray(req.canvas) && (req.history === undefined || (Array.isArray(req.history) && req.history.length <= 24 && req.history.every((h) => (h?.role === "user" || h?.role === "assistant") && typeof h.text === "string" && h.text.length <= 6000)));
+/** The last turns of the conversation the browser sends with each request. */
+export type HistoryTurn = { role: "user" | "assistant"; text: string };
+
+function explain(e: unknown, label: string, seconds: number): { code: "timeout" | "upstream"; error: string } {
+  const msg = String((e as Error)?.message ?? e);
+  if ((e as Error)?.name === "TimeoutError" || /aborted|timeout/i.test(msg)) return { code: "timeout", error: `${label} didn't answer within ${seconds}s.` };
+  if (/not found|404/i.test(msg)) return { code: "upstream", error: `Model "${label}" isn't available for this key. Check the model name in .env.local.` };
+  return { code: "upstream", error: `${label} error: ${msg.slice(0, 300)}` };
 }
 
 /** Fields that only mean something for one kind of action; small models sometimes fill them in everywhere. */
@@ -268,66 +351,32 @@ export function repairCommands(commands: LlmCommand[]): LlmCommand[] {
 }
 
 export async function runIntent(req: IntentRequest, env: Record<string, string | undefined>): Promise<IntentResponse> {
-  const { apiKey, model } = intentConfig(env);
-  if (!apiKey) return { ok: false, code: "not_configured", error: "GEMINI_API_KEY is not set. Add it to .env.local and restart `npm run dev`." };
-  if (typeof req?.text !== "string" || !req.text.trim() || req.text.length > 2000 || !Array.isArray(req.canvas)) {
-    return { ok: false, code: "bad_request", error: "Expected { text, canvas[] }." };
-  }
-  if (!client || clientKey !== apiKey) {
-    client = new GoogleGenAI({ apiKey });
-    clientKey = apiKey;
-  }
-
-  const contents = [
-    ...EXAMPLES.flatMap((ex) => [
-      { role: "user", parts: [{ text: `${canvasBlock(ex.canvas)}\n\nSaid: ${ex.text}` }] },
-      { role: "model", parts: [{ text: printCommands(ex.out.commands) || "none" }] },
-    ]),
-    { role: "user", parts: [{ text: `${canvasBlock(req.canvas.map(String))}\n\nSaid: ${req.text.trim()}` }] },
-  ];
-
+  const providers = providersFromEnv(env);
+  if (!providers.length) return { ok: false, code: "not_configured", error: NOT_CONFIGURED };
+  if (!validRequest(req)) return { ok: false, code: "bad_request", error: "Expected { text, canvas[] }." };
+  const turns = intentTurns(req.canvas.map(String), req.text, req.history);
   const t0 = Date.now();
-  const call = (withThinkingConfig: boolean) =>
-    client!.models.generateContent({
-      model,
-      contents,
-      config: {
-        systemInstruction: SYSTEM_PROMPT,
-        maxOutputTokens: 2048,
-        abortSignal: AbortSignal.timeout(TIMEOUT_MS),
-        // Minimal thinking keeps latency low; some models reject this setting, so we retry without it.
-        ...(withThinkingConfig ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
-      },
-    });
-
+  let winner: Provider = providers[0];
   try {
-    const res = await retryTransient(async () => {
-      try {
-        return await call(true);
-      } catch (e) {
-        if (/thinking/i.test(String((e as Error)?.message))) return await call(false);
-        throw e;
-      }
-    });
-    const text = (res.text ?? "").trim();
-    const { commands: compiled, errors } = compileDsl(text);
+    const text = (
+      await retryTransient(() =>
+        collect(hedged(providers, { system: SYSTEM_PROMPT, turns, maxTokens: 2048, thinking: "minimal", signal: AbortSignal.timeout(TIMEOUT_MS) }, hedgeMs(env), (p) => (winner = p))),
+      )
+    ).trim();
+    const { commands: compiled, errors } = compileDsl(text.split("\n").filter((l) => !l.trimStart().startsWith("say ")).join("\n"));
     for (const e of errors) console.warn(`[intent] bad DSL line ${e.line}: ${e.message} — ${e.text}`);
-    return { ok: true, commands: repairCommands(compiled), dsl: text, model, ms: Date.now() - t0 };
+    const checked = checkCommands(compiled, req.canvas.map(String));
+    for (const d of checked.dropped) console.warn(`[intent] dropped: ${d}`);
+    return { ok: true, commands: repairCommands(checked.commands), dsl: text, model: winner.label, ms: Date.now() - t0 };
   } catch (e) {
-    const msg = String((e as Error)?.message ?? e);
-    if ((e as Error)?.name === "TimeoutError" || /aborted|timeout/i.test(msg)) {
-      return { ok: false, code: "timeout", error: `Gemini didn't answer within ${TIMEOUT_MS / 1000}s.` };
-    }
-    if (/not found|404/i.test(msg)) {
-      return { ok: false, code: "upstream", error: `Model "${model}" isn't available for this key. Set GEMINI_MODEL in .env.local (see https://ai.google.dev/gemini-api/docs/models).` };
-    }
-    return { ok: false, code: "upstream", error: `Gemini error: ${msg.slice(0, 300)}` };
+    return { ok: false, ...explain(e, winner.label, TIMEOUT_MS / 1000) };
   }
 }
 
 /** One NDJSON line of a streamed answer. */
 export type IntentStreamLine =
   | { type: "command"; command: LlmCommand; dsl: string }
+  | { type: "say"; text: string }
   | { type: "done"; model: string; ms: number }
   | { type: "error"; code: Exclude<IntentResponse, { ok: true }>["code"]; error: string };
 
@@ -341,33 +390,38 @@ export async function runIntentStream(
   emit: (line: IntentStreamLine) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const { apiKey, model } = intentConfig(env);
-  if (!apiKey) return emit({ type: "error", code: "not_configured", error: "GEMINI_API_KEY is not set. Add it to .env.local and restart `npm run dev`." });
-  if (typeof req?.text !== "string" || !req.text.trim() || req.text.length > 2000 || !Array.isArray(req.canvas)) {
-    return emit({ type: "error", code: "bad_request", error: "Expected { text, canvas[] }." });
-  }
-  if (!client || clientKey !== apiKey) {
-    client = new GoogleGenAI({ apiKey });
-    clientKey = apiKey;
-  }
-  const contents = [
-    ...EXAMPLES.flatMap((ex) => [
-      { role: "user", parts: [{ text: `${canvasBlock(ex.canvas)}\n\nSaid: ${ex.text}` }] },
-      { role: "model", parts: [{ text: printCommands(ex.out.commands) || "none" }] },
-    ]),
-    { role: "user", parts: [{ text: `${canvasBlock(req.canvas.map(String))}\n\nSaid: ${req.text.trim()}` }] },
-  ];
+  const providers = providersFromEnv(env);
+  if (!providers.length) return emit({ type: "error", code: "not_configured", error: NOT_CONFIGURED });
+  if (!validRequest(req)) return emit({ type: "error", code: "bad_request", error: "Expected { text, canvas[] }." });
+  const turns = intentTurns(req.canvas.map(String), req.text, req.history);
 
   const t0 = Date.now();
   let count = 0;
-  const attempt = async (withThinkingConfig: boolean) => {
+  let winner: Provider = providers[0];
+  const attempt = async () => {
     let buf = "";
     // One DSL statement per line: each finished line becomes a command immediately.
     const emitLine = (raw: string) => {
       const line = raw.replace(/```[a-z]*/gi, "").trim();
       if (!line || /^none$/i.test(line)) return;
+      if (line.startsWith("say ")) {
+        const body = line.slice(4).trim();
+        let said = body;
+        try {
+          said = JSON.parse(body);
+        } catch {
+          said = body.replace(/^["“]|["”]$/g, "");
+        }
+        if (typeof said === "string" && said.trim()) {
+          count++;
+          emit({ type: "say", text: said.trim() });
+        }
+        return;
+      }
       try {
-        for (const command of repairCommands(compileLine(line) ?? [])) {
+        const checked = checkCommands(compileLine(line) ?? [], req.canvas.map(String));
+        for (const d of checked.dropped) console.warn(`[intent] dropped: ${d}`);
+        for (const command of repairCommands(checked.commands)) {
           count++;
           emit({ type: "command", command, dsl: line });
         }
@@ -375,18 +429,9 @@ export async function runIntentStream(
         console.warn(`[intent] bad DSL line: ${(e as Error).message} — ${line}`);
       }
     };
-    const stream = await client!.models.generateContentStream({
-      model,
-      contents,
-      config: {
-        systemInstruction: SYSTEM_PROMPT,
-        maxOutputTokens: 2048,
-        abortSignal: signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), signal]) : AbortSignal.timeout(TIMEOUT_MS),
-        ...(withThinkingConfig ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
-      },
-    });
-    for await (const chunk of stream) {
-      buf += chunk.text ?? "";
+    const stop = signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), signal]) : AbortSignal.timeout(TIMEOUT_MS);
+    for await (const text of hedged(providers, { system: SYSTEM_PROMPT, turns, maxTokens: 2048, thinking: "minimal", signal: stop }, hedgeMs(env), (p) => (winner = p))) {
+      buf += text;
       let nl: number;
       while ((nl = buf.indexOf("\n")) >= 0) {
         emitLine(buf.slice(0, nl));
@@ -398,30 +443,14 @@ export async function runIntentStream(
 
   try {
     // Retry only while nothing has been sent to the browser yet (a half-streamed answer can't be replayed).
-    await retryTransient(
-      async () => {
-        try {
-          await attempt(true);
-        } catch (e) {
-          if (count === 0 && /thinking/i.test(String((e as Error)?.message))) await attempt(false);
-          else throw e;
-        }
-      },
-      () => count === 0 && !signal?.aborted,
-    );
-    emit({ type: "done", model, ms: Date.now() - t0 });
+    await retryTransient(attempt, () => count === 0 && !signal?.aborted);
+    emit({ type: "done", model: winner.label, ms: Date.now() - t0 });
   } catch (e) {
-    const msg = String((e as Error)?.message ?? e);
     if (signal?.aborted) return; // the browser went away or moved on
-    if ((e as Error)?.name === "TimeoutError" || /aborted|timeout/i.test(msg)) {
-      return emit({ type: "error", code: "timeout", error: `Gemini didn't answer within ${TIMEOUT_MS / 1000}s.` });
-    }
-    if (/not found|404/i.test(msg)) {
-      return emit({ type: "error", code: "upstream", error: `Model "${model}" isn't available for this key. Set GEMINI_MODEL in .env.local (see https://ai.google.dev/gemini-api/docs/models).` });
-    }
-    emit({ type: "error", code: "upstream", error: `Gemini error: ${msg.slice(0, 300)}` });
+    emit({ type: "error", ...explain(e, winner.label, TIMEOUT_MS / 1000) });
   }
 }
+
 
 /** Connect-style middleware for Vite's dev/preview servers: POST /api/intent, GET /api/intent (status). */
 export function intentMiddleware(getEnv: () => Record<string, string | undefined>) {
@@ -435,10 +464,10 @@ export function intentMiddleware(getEnv: () => Record<string, string | undefined
     };
     const query = new URL(req.url, "http://localhost").searchParams;
     if (req.method === "GET") {
-      const { apiKey, model } = intentConfig(env);
+      const { configured, model, providers } = intentConfig(env);
       // ?warm=1: make one tiny request now so the connection and prompt prefix are warm for the first real one
-      if (query.has("warm") && apiKey) void runIntent({ text: "undo", canvas: ["selected: none"] }, env);
-      return send(200, { configured: !!apiKey, model });
+      if (query.has("warm") && configured) void runIntent({ text: "undo", canvas: ["selected: none"] }, env);
+      return send(200, { configured, model, providers });
     }
     if (req.method !== "POST") return send(405, { ok: false, code: "bad_request", error: "Use POST." });
     let raw = "";

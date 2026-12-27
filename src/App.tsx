@@ -1,20 +1,24 @@
 import { CaptureUpdateAction, Excalidraw, hashElementsVersion, MainMenu, WelcomeScreen } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSceneSummary } from "./llm/sceneSummary";
 import { HandleRegistry, isNameable } from "./scene/handles";
 import { relaneArrows } from "./scene/lanes";
 import { CURRENT_SCENE_ID, loadScene, persistableAppState, requestPersistence, saveScene } from "./storage/db";
 import { Badges } from "./ui/Badges";
 import { HelpDialog } from "./ui/HelpDialog";
+import { ChatPanel } from "./ui/ChatPanel";
 import { HistoryPanel } from "./ui/HistoryPanel";
-import { HashIcon, ListIcon } from "./ui/icons";
+import { ChatIcon, CopyIcon, HashIcon, ListIcon } from "./ui/icons";
 import { VoiceDock } from "./ui/VoiceDock";
-import { isGhost } from "./voice/ghost";
+import { SessionStore } from "./core/session";
+import { trace } from "./core/trace";
+import { buildSessionReport, type ReportElement } from "./debug/sessionReport";
 import { useVoice } from "./voice/useVoice";
 
 const BADGES_KEY = "vc.showBadges";
+const CHAT_KEY = "vc.chatOpen";
 
 export default function App() {
   const [initialData, setInitialData] = useState<ExcalidrawInitialDataState | null | undefined>(undefined);
@@ -25,6 +29,7 @@ export default function App() {
       .then((rec) => {
         if (rec) {
           handles.current = HandleRegistry.fromJSON(rec.handles);
+          // previews are never part of a saved drawing; drop any that slipped in
           setInitialData({ elements: rec.elements, appState: rec.appState, files: rec.files });
         } else {
           setInitialData(null);
@@ -48,11 +53,62 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
   const [summaryView, setSummaryView] = useState<string[]>(canvasSummary.current);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   apiRef.current = api;
-  const voice = useVoice(api, handles, canvasSummary);
+  const session = useMemo(() => new SessionStore(), []);
+  const voice = useVoice(api, handles, canvasSummary, session);
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem(CHAT_KEY) === "1");
+  const toggleChat = useCallback(
+    () =>
+      setChatOpen((v) => {
+        localStorage.setItem(CHAT_KEY, v ? "0" : "1");
+        return !v;
+      }),
+    [],
+  );
+  // Something said or typed goes to the assistant: make sure the chat is open to show the answer.
+  useEffect(() => {
+    if (voice.busy && !chatOpen) {
+      localStorage.setItem(CHAT_KEY, "1");
+      setChatOpen(true);
+    }
+  }, [voice.busy, chatOpen]);
+
+  // "Copy session": one pasteable report with the chat, voice history, DSL, canvas and an event timeline, for debugging.
+  const copySession = useCallback(async () => {
+    const report = buildSessionReport({
+      now: Date.now(),
+      userAgent: navigator.userAgent,
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      settings: { alwaysListen: voice.handsFree, chatPanelOpen: chatOpen, theme: document.querySelector(".vc-root")?.className.match(/theme-(\w+)/)?.[1] },
+      session: { ...session.get() },
+      llm: { model: voice.llmModel, calls: voice.calls },
+      history: voice.history,
+      chat: voice.messages,
+      canvasSummary: canvasSummary.current,
+      elements: (apiRef.current?.getSceneElementsIncludingDeleted() ?? []) as unknown as ReportElement[],
+      handleOf: (id) => handles.current.get(id),
+      trace: trace.all(),
+    });
+    const kb = Math.max(1, Math.round(report.length / 1024));
+    try {
+      await navigator.clipboard.writeText(report);
+      setCopied(`Copied session (${kb} KB). Paste it into the chat with Claude.`);
+    } catch {
+      // Clipboard blocked (permissions, insecure origin): save it as a file instead.
+      const url = URL.createObjectURL(new Blob([report], { type: "text/markdown" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `voice-canvas-session-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setCopied(`Couldn’t copy, so I saved the session as a file (${kb} KB).`);
+    }
+    window.setTimeout(() => setCopied(null), 4000);
+  }, [chatOpen, session, voice.handsFree, voice.llmModel, voice.calls, voice.history, voice.messages]);
+  const [copied, setCopied] = useState<string | null>(null);
 
   // Dev-only hook for automated browser tests.
   useEffect(() => {
-    if (import.meta.env.DEV) (window as unknown as { __vc: unknown }).__vc = { api, handles, run: voice.handleText, setHandsFree: voice.setHandsFree };
+    if (import.meta.env.DEV) (window as unknown as { __vc: unknown }).__vc = { api, handles, ask: voice.handleText, run: voice.handleText, setHandsFree: voice.setHandsFree };
   }, [api, handles, voice.handleText, voice.setHandsFree]);
 
   // ───────── autosave (debounced) ─────────
@@ -83,7 +139,7 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
   const onChange = useCallback(
     (allElements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
       // Faded preview shapes are never numbered, summarised, saved or shown in badges.
-      const elements = allElements.some(isGhost) ? allElements.filter((e) => !isGhost(e)) : allElements;
+      const elements = allElements;
       // Excalidraw calls onChange on every render; ignore calls where nothing we care about changed.
       const key = [
         hashElementsVersion(elements),
@@ -172,7 +228,8 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
   const theme = scene.appState?.theme ?? "light";
 
   return (
-    <div className={`vc-root theme-${theme}`}>
+    <div className={`vc-root theme-${theme} ${chatOpen ? "chat-open" : ""}`}>
+      <div className="vc-stage">
       <Excalidraw
         excalidrawAPI={setApi}
         initialData={initialData ?? undefined}
@@ -181,6 +238,12 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
           <div className="vc-top-right">
             <button type="button" className={`vc-toggle ${showBadges ? "on" : ""}`} aria-pressed={showBadges} onClick={toggleBadges} title="Show shape numbers">
               <HashIcon /> <span>Numbers</span>
+            </button>
+            <button type="button" className={`vc-toggle ${chatOpen ? "on" : ""}`} aria-pressed={chatOpen} onClick={toggleChat} title="Design chat">
+              <ChatIcon /> <span>Chat</span>
+            </button>
+            <button type="button" className="vc-toggle" onClick={() => void copySession()} title="Copy everything (chat, voice, DSL, canvas, timeline) to share for debugging">
+              <CopyIcon /> <span>Copy session</span>
             </button>
             <button type="button" className={`vc-toggle ${showHistory ? "on" : ""}`} aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)} title="Voice history">
               <ListIcon /> <span>History</span>
@@ -219,8 +282,13 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
         </WelcomeScreen>
       </Excalidraw>
 
+      {copied && (
+        <div className="vc-copied" role="status">
+          {copied}
+        </div>
+      )}
       {showBadges && <Badges elements={scene.elements} appState={scene.appState} handles={handles.current} />}
-      {showHistory && <HistoryPanel history={voice.history} canvasSummary={summaryView} aiModel={voice.llmModel} llmStats={voice.llmStats} onClose={() => setShowHistory(false)} />}
+      {showHistory && <HistoryPanel history={voice.history} canvasSummary={summaryView} aiModel={voice.llmModel} calls={voice.calls} onClose={() => setShowHistory(false)} />}
 
       <VoiceDock
         mode={mode}
@@ -230,21 +298,37 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
         toast={voice.toast}
         levelSource={voice.micLevel}
         interim={voice.interim}
-        live={voice.live}
-        preview={voice.preview}
-        thinking={voice.thinking}
+        live={{ done: "", tail: voice.interim }}
+        preview={null}
+        thinking={voice.busy}
         llmModel={voice.llmModel}
         handsFree={voice.handsFree}
         hfPhase={voice.hfPhase}
         onToggleHandsFree={() => void voice.setHandsFree(!voice.handsFree)}
         onToggleMic={voice.toggleListening}
         onSubmitText={voice.handleText}
+        hideInput={chatOpen}
         onConfirm={voice.confirm}
         onPick={voice.pick}
         onCancelPending={voice.cancelPending}
         onUndo={voice.undo}
         onDismissToast={voice.dismissToast}
       />
+
+      </div>
+
+      {chatOpen && (
+        <ChatPanel
+          messages={voice.messages}
+          busy={voice.busy}
+          aiReady={!!voice.llmModel}
+          liveText={voice.mode === "listening" || voice.handsFree ? voice.interim : ""}
+          onSubmit={voice.handleText}
+          onStop={voice.stop}
+          onNewChat={voice.newConversation}
+          onClose={toggleChat}
+        />
+      )}
 
       {voice.helpOpen && (
         <HelpDialog

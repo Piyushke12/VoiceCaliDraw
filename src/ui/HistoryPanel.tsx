@@ -6,13 +6,13 @@ export function HistoryPanel({
   history,
   canvasSummary,
   aiModel,
-  llmStats,
+  calls,
   onClose,
 }: {
   history: HistoryEntry[];
   canvasSummary: string[];
   aiModel: string | null;
-  llmStats: { calls: number; speculative: number; cancelled: number };
+  calls: number;
   onClose: () => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -21,7 +21,7 @@ export function HistoryPanel({
   }, [history.length]);
 
   return (
-    <aside className="vc-island vc-history" aria-label="Voice history">
+    <aside className="vc-island vc-history" aria-label="History">
       <div className="vc-history-head">
         <h2>Voice history</h2>
         <button type="button" className="vc-icon-btn" aria-label="Close history" onClick={onClose}>
@@ -29,7 +29,7 @@ export function HistoryPanel({
         </button>
       </div>
       <div className="vc-history-list" ref={listRef}>
-        {history.length === 0 && <p className="vc-muted">Commands you say or type will appear here.</p>}
+        {history.length === 0 && <p className="vc-muted">What you say or type, and what the AI did, will appear here.</p>}
         {history.map((h, i) => (
           <div key={h.id} className={`vc-history-item ${i === history.length - 1 ? "is-latest" : ""}`}>
             <p className="said">“{h.said}”</p>
@@ -45,13 +45,9 @@ export function HistoryPanel({
         <summary>What the AI sees{aiModel ? ` (${aiModel})` : " (AI off)"}</summary>
         <pre>{canvasSummary.join("\n")}</pre>
       </details>
-      {aiModel && (
-        <p className="vc-muted small" title="Calls to the language model this session. Speculative = started while you were still talking; cancelled = you kept talking so it was dropped.">
-          AI calls: {llmStats.calls} ({llmStats.speculative} speculative, {llmStats.cancelled} cancelled)
-        </p>
-      )}
+      {aiModel && <p className="vc-muted small">AI requests this session: {calls}</p>}
       <p className="vc-muted small">
-        Each command is one undo step. Say “undo” or press <kbd>Ctrl</kbd> <kbd>Z</kbd>.
+        Each change is one undo step. Press <kbd>Ctrl</kbd> <kbd>Z</kbd>.
       </p>
     </aside>
   );

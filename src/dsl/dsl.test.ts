@@ -107,3 +107,23 @@ describe("print", () => {
     }
   });
 });
+
+describe("create statements are strict about labels", () => {
+  it("rejects the canvas-listing style that used to create boxes called Inside and #3", () => {
+    const r = compileDsl('+ rectangle "Retry Policy" x=1 y=2 inside #3');
+    expect(r.commands).toHaveLength(0);
+    expect(r.errors).toHaveLength(1);
+    expect(compileDsl('+ "Retry Policy" in=#3').errors).toHaveLength(0);
+    expect(compileDsl("+ Server").commands).toHaveLength(1);
+  });
+});
+
+describe("strays", () => {
+  it("compiles to the strays action and takes no targets", async () => {
+    const { compileDsl: compile } = await import("./dsl");
+    const ok = compile("strays");
+    expect(ok.errors).toEqual([]);
+    expect(ok.commands[0]).toMatchObject({ action: "strays" });
+    expect(compile("strays #3").errors.length).toBeGreaterThan(0);
+  });
+});

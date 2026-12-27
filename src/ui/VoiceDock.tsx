@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ModelState, Mode, Pending, Preview, Toast } from "../voice/useVoice";
+import type { ModelState, Mode, Pending, Toast } from "../voice/useVoice";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon, SendIcon, ShieldIcon, SpinnerIcon } from "./icons";
 
 interface Props {
@@ -10,7 +10,7 @@ interface Props {
   /** Words already acted on (solid) and words still being spoken (faded). */
   live: { done: string; tail: string };
   /** What the words so far would do, before it is committed. */
-  preview: Preview | null;
+  preview: { text: string; ghost: boolean; busy?: boolean } | null;
   thinking: boolean;
   llmModel: string | null;
   pending: Pending | null;
@@ -21,6 +21,8 @@ interface Props {
   onToggleHandsFree: () => void;
   onToggleMic: () => void;
   onSubmitText: (text: string) => void;
+  /** The chat panel has its own text box, so the dock keeps only the mic and status. */
+  hideInput?: boolean;
   onConfirm: (yes: boolean) => void;
   onPick: (handle: number) => void;
   onCancelPending: () => void;
@@ -135,6 +137,9 @@ export function VoiceDock(p: Props) {
             {status.label}
           </div>
           {(p.mode === "idle" && !hf) || (hf && p.hfPhase === "waiting") ? (
+            p.hideInput ? (
+              <div className="vc-heard is-idle">{p.heard ? `Last: “${p.heard}”` : hf ? "Just speak. Type in the chat if you prefer." : "Hold M or click the mic. You can also type in the chat."}</div>
+            ) : (
             <form onSubmit={submit} className="vc-input-row">
               <input
                 ref={inputRef}
@@ -151,6 +156,7 @@ export function VoiceDock(p: Props) {
                 </button>
               )}
             </form>
+            )
           ) : (
             <div className={`vc-heard ${p.interim ? "is-live" : ""}`}>
               {p.live.done || p.live.tail ? (

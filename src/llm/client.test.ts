@@ -21,7 +21,7 @@ describe("toCommands", () => {
   it("narration: create two boxes, then connect both to the server", () => {
     expect(
       toCommands([
-        { action: "create", shape: "rectangle", labels: ["client", "Gateway"] },
+        { action: "create", shape: "rectangle", labels: ["Client", "Gateway"] },
         { action: "connect", from: ["Client", "Gateway"], to: ["#1"] },
       ]),
     ).toEqual([
@@ -44,7 +44,7 @@ describe("toCommands", () => {
         { action: "style", targets: ["#2"], color: "red", color_part: "stroke" },
         { action: "move", targets: ["#3"], position: "below", relative_to: "#1" },
         { action: "move", targets: ["it"], position: "left" },
-        { action: "relabel", targets: ["#4"], text: "home" },
+        { action: "relabel", targets: ["#4"], text: "Home" },
         { action: "resize", targets: ["#4"], factor: 99 },
         { action: "undo", times: 2 },
       ]),

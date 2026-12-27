@@ -1,44 +1,28 @@
-import { prettyLabel } from "../nlu/parse";
 import type { Command, Placement, Ref, StylePatch, TargetKind, PropPatch } from "../nlu/types";
-import type { IntentRequest, IntentResponse, LlmCommand } from "./types";
-
-/** Asks the server's LLM endpoint to interpret a sentence. */
-/** Sends the sentence plus the live canvas summary (see sceneSummary.ts). */
-export async function askIntent(text: string, canvas: string[], signal?: AbortSignal): Promise<IntentResponse> {
-  const body: IntentRequest = { text, canvas };
-  try {
-    const res = await fetch("/api/intent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    });
-    return (await res.json()) as IntentResponse;
-  } catch (e) {
-    return { ok: false, code: "upstream", error: `Couldn't reach the language model: ${String((e as Error).message ?? e)}` };
-  }
-}
+import type { IntentRequest, LlmCommand } from "./types";
 
 export type StreamResult =
   | { ok: true; count: number; model: string; ms: number }
   | { ok: false; error: string; code: "not_configured" | "bad_request" | "upstream" | "timeout" | "aborted"; count: number };
 
+export interface StreamHandlers {
+  /** One drawing command, as soon as the model has finished writing its line. */
+  onCommand: (c: LlmCommand, dsl?: string) => void;
+  /** One `say` line: something the assistant tells the speaker. */
+  onSay: (text: string) => void;
+}
+
 /**
- * Same as askIntent, but `onCommand` is called for each command as soon as the model has written it,
- * so the first command can run while the rest is still being generated. The server sends NDJSON lines.
+ * Sends what was said, the canvas and the last few turns of the conversation. The server streams NDJSON lines back:
+ * commands run while the rest is still being written, `say` lines go to the chat.
  */
-export async function askIntentStream(
-  text: string,
-  canvas: string[],
-  onCommand: (c: LlmCommand, dsl?: string) => void,
-  signal?: AbortSignal,
-): Promise<StreamResult> {
+export async function askIntentStream(req: IntentRequest, h: StreamHandlers, signal?: AbortSignal): Promise<StreamResult> {
   let count = 0;
   try {
     const res = await fetch("/api/intent?stream=1", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, canvas } satisfies IntentRequest),
+      body: JSON.stringify(req),
       signal,
     });
     if (!res.body) return { ok: false, code: "upstream", error: "No response stream.", count };
@@ -50,11 +34,15 @@ export async function askIntentStream(
       if (!line.trim()) return;
       const msg = JSON.parse(line) as
         | { type: "command"; command: LlmCommand; dsl?: string }
+        | { type: "say"; text: string }
         | { type: "done"; model: string; ms: number }
         | { type: "error"; code: "not_configured" | "bad_request" | "upstream" | "timeout"; error: string };
       if (msg.type === "command") {
         count++;
-        onCommand(msg.command, msg.dsl);
+        h.onCommand(msg.command, msg.dsl);
+      } else if (msg.type === "say") {
+        count++;
+        h.onSay(msg.text);
       } else if (msg.type === "done") result = { ok: true, count, model: msg.model, ms: msg.ms };
       else result = { ok: false, code: msg.code, error: msg.error, count };
     };
@@ -68,17 +56,12 @@ export async function askIntentStream(
         buf = buf.slice(nl + 1);
       }
     }
-    handle(buf);
-    return result ?? { ok: false, code: "upstream", error: "The language model's answer was cut off.", count };
+    if (buf.trim()) handle(buf);
+    return result ?? { ok: false, code: "upstream", error: "The answer ended early.", count };
   } catch (e) {
-    if (signal?.aborted) return { ok: false, code: "aborted", error: "Cancelled.", count };
+    if ((e as Error)?.name === "AbortError") return { ok: false, code: "aborted", error: "Stopped.", count };
     return { ok: false, code: "upstream", error: `Couldn't reach the language model: ${String((e as Error).message ?? e)}`, count };
   }
-}
-
-/** Fire-and-forget: opens the connection and primes the prompt so the first real request is faster. */
-export function warmIntent() {
-  void fetch("/api/intent?warm=1").catch(() => {});
 }
 
 export async function intentStatus(): Promise<{ configured: boolean; model: string } | null> {
@@ -164,7 +147,7 @@ export function toCommands(list: LlmCommand[]): Command[] {
       c.position && DIRS.has(c.position) ? { dir: c.position, ...(c.relative_to && toRef(c.relative_to) ? { of: toRef(c.relative_to)! } : {}) } : undefined;
     switch (c.action) {
       case "create": {
-        const labels = (c.labels ?? []).map((l) => String(l).trim()).filter(Boolean).map(prettyLabel);
+        const labels = (c.labels ?? []).map((l) => String(l).trim()).filter(Boolean);
         const count = Math.max(labels.length, Math.round(c.count ?? 0), 1);
         const style = styleOf(c);
         out.push({ type: "create", shape: c.shape ?? "rectangle", count, labels, style: Object.keys(style).length ? style : undefined, placement, layout: c.layout ?? "row" });
@@ -180,7 +163,7 @@ export function toCommands(list: LlmCommand[]): Command[] {
           out.push({
             type: "connect",
             chain: [from, to],
-            label: c.arrow_label ? prettyLabel(c.arrow_label) : undefined,
+            label: c.arrow_label ? c.arrow_label.trim() : undefined,
             style: c.stroke_style ? { strokeStyle: c.stroke_style } : undefined,
             ...(c.both_ways ? { bothWays: true } : {}),
           });
@@ -244,7 +227,7 @@ export function toCommands(list: LlmCommand[]): Command[] {
         if (c.background_color || c.grid !== undefined || c.theme) out.push({ type: "canvas", background: c.background_color, grid: c.grid, theme: c.theme });
         break;
       case "relabel":
-        if (target && c.text?.trim()) out.push(c.find?.trim() ? { type: "relabel", target, text: c.text.trim(), find: c.find.trim() } : { type: "relabel", target, text: prettyLabel(c.text) });
+        if (target && c.text?.trim()) out.push(c.find?.trim() ? { type: "relabel", target, text: c.text.trim(), find: c.find.trim() } : { type: "relabel", target, text: c.text.trim() });
         break;
       case "resize":
         if (target && c.factor && c.factor > 0) out.push({ type: "resize", target, factor: c.factor });
@@ -265,6 +248,9 @@ export function toCommands(list: LlmCommand[]): Command[] {
         break;
       case "tidy":
         out.push({ type: "tidy" });
+        break;
+      case "strays":
+        out.push({ type: "strays" });
         break;
       case "zoom_to_fit":
         out.push({ type: "zoomToFit" });

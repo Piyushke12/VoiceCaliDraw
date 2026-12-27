@@ -88,12 +88,12 @@ const PLACEMENT: Record<string, string> = { in: "inside", left: "left", right: "
 /** Statement heads (besides + - =) and the action each one means. */
 const HEADS: Record<string, string> = {
   mv: "move", nudge: "nudge", set: "style", scale: "resize", select: "select", deselect: "deselect", undo: "undo", redo: "redo",
-  arrange: "arrange", tidy: "tidy", shape: "change_type", dup: "duplicate", group: "group", ungroup: "ungroup", lock: "lock",
+  arrange: "arrange", tidy: "tidy", strays: "strays", shape: "change_type", dup: "duplicate", group: "group", ungroup: "ungroup", lock: "lock",
   unlock: "unlock", front: "bring_to_front", back: "send_to_back", forward: "bring_forward", backward: "send_backward",
   align: "align", distribute: "distribute", flip: "flip", frame: "frame", canvas: "canvas", zoomfit: "zoom_to_fit", clear: "clear", help: "help",
 };
 const HEAD_OF = Object.fromEntries(Object.entries(HEADS).map(([h, a]) => [a, h]));
-const NO_TARGETS = new Set(["tidy", "deselect", "undo", "redo", "zoom_to_fit", "clear", "help", "canvas"]);
+const NO_TARGETS = new Set(["tidy", "strays", "deselect", "undo", "redo", "zoom_to_fit", "clear", "help", "canvas"]);
 
 // ───────────────────────────── tokenizer ─────────────────────────────
 
@@ -302,6 +302,11 @@ function compileStatement(toks: Tok[]): LlmCommand[] {
           body = rest.slice(1);
         }
       }
+      // Labels are quoted. A bare "#3" or a stray word next to a quoted label is a mistake (usually the canvas listing
+      // copied into the answer: `"A" inside #3`), not another box called "#3" or "Inside".
+      if (body.some((t) => t.t === "ref")) throw new DslSyntaxError('to put something inside #N write in=#N');
+      const stray = body.find((t) => t.t === "word");
+      if (stray && body.some((t) => t.t === "str")) throw new DslSyntaxError(`unexpected word "${stray.v}" (options are key=value, e.g. in=#3)`);
       const { terms, kvs } = termsOf(body);
       const cmd: Record<string, unknown> = { action: "create" };
       if (shape) cmd.shape = shape;
@@ -515,6 +520,6 @@ arrange #1, #2 layout=column     stack (column) or line up (row)
 align #1, #2 to=left|center|right|top|middle|bottom      distribute #1, #2, #3 axis=horizontal|vertical      flip #1 axis=horizontal|vertical
 dup #3 count=2      group #1, #2      ungroup #1      lock #1      unlock #1      front #1   back #1   forward #1   backward #1
 frame #1, #2 name="Backend"      canvas bg=#f8f9fa grid=on theme=dark
-select #1      deselect      undo      undo 2      redo      tidy      zoomfit      clear      help
+select #1      deselect      undo      undo 2      redo      tidy      strays      zoomfit      clear      help
 
 Style options (set, or on a + create): color=red|pink|purple|blue|teal|green|yellow|orange|gray|black|white (part=fill|stroke|text), fill=<css colour> stroke=<css colour> textcolor=<css colour>, nofill=on, fillstyle=hachure|cross-hatch|solid|zigzag, line=solid|dashed|dotted, weight=thin|regular|thick|extra_thick, rough=architect|artist|cartoonist, opacity=0-100, edges=sharp|round, size=<font px>, font=hand|normal|code, talign=left|center|right, valign=top|middle|bottom, w=<px> h=<px> x=<px> y=<px> angle=<deg>, start=<arrowhead> end=<arrowhead> (none arrow bar dot circle circle_outline triangle triangle_outline diamond diamond_outline crowfoot_one crowfoot_many crowfoot_one_or_many), arrowtype=straight|curved|elbow, link=<url>.`;

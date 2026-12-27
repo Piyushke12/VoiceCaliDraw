@@ -1,7 +1,7 @@
 import { convertToExcalidrawElements, FONT_FAMILY, ROUNDNESS } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { SceneNode } from "../commands/resolve";
-import { PALETTE } from "../nlu/lexicon";
+import { PALETTE } from "./palette";
 import type { BoxKind, PropPatch, ShapeKind, StylePatch, TargetKind } from "../nlu/types";
 import { ARROW_GAP, arrowStyleOf, edgePoint, endpoints, estimateLabel, shapeArrow, type LabelSize } from "./geometry";
 import { HandleRegistry, isNameable } from "./handles";
@@ -782,21 +782,13 @@ export class Draft {
   // ───────────────────────── delete ─────────────────────────
 
   /**
-   * Deletes elements and their labels, like Excalidraw: arrows attached to a
-   * deleted shape stay on the canvas, unbound from it. Deleting an arrow
-   * itself (or "everything") removes it.
+   * Deletes elements and their labels. Arrows attached to a deleted shape go with it (and their labels): an arrow that
+   * points at nothing is just a stray line, and by voice nobody can pick it up to clean it. (Excalidraw itself keeps
+   * such arrows, unbound; that suits a mouse, not a voice.) One undo brings everything back.
    */
   remove(ids: string[]) {
     const kill = new Set<string>(ids);
-    for (const id of ids) {
-      for (const ar of this.arrowsOf(id)) {
-        if (kill.has(ar.id)) continue;
-        const patch: Loose = {};
-        if (L(ar).startBinding?.elementId === id) patch.startBinding = null;
-        if (L(ar).endBinding?.elementId === id) patch.endBinding = null;
-        if (Object.keys(patch).length) this.put(bump(ar, patch));
-      }
-    }
+    for (const id of ids) for (const ar of this.arrowsOf(id)) kill.add(ar.id);
     for (const id of [...kill]) {
       const t = this.boundText(id);
       if (t) kill.add(t.id);

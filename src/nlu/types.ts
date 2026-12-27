@@ -131,6 +131,14 @@ export type Command =
   | { type: "redo"; times: number }
   | { type: "arrange"; target: Ref; layout: "row" | "column" }
   | { type: "tidy" }
+  /** Remove arrows that have a loose end (not attached to a shape at one or both ends). */
+  | { type: "strays" }
+  /**
+   * Put a new box into an existing flow: "add a cache between the backend and the worker" (rewires A -> X -> B and drops the
+   * direct arrow), "put a rate limiter before the worker" (every arrow into it now goes through X), "… after the queue".
+   */
+  | { type: "splice"; label: string; mode: "between"; a: Ref; b: Ref }
+  | { type: "splice"; label: string; mode: "before" | "after"; of: Ref }
   | { type: "zoomToFit" }
   | { type: "clear" }
   | { type: "help" };
