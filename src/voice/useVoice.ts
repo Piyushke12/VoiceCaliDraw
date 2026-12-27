@@ -59,6 +59,9 @@ export function useVoice(
   const [toast, setToast] = useState<Toast | null>(null);
   const [messages, setMessages] = useState<Message[]>(loadMessages);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [meeting, setMeetingState] = useState(() => localStorage.getItem("vc.meeting") === "1");
+  const meetingRef = useRef(meeting);
+  meetingRef.current = meeting;
   const [calls, setCalls] = useState(0);
   const recent = useRef<string[]>([]);
   const pendingRef = useRef<Pending | null>(null);
@@ -200,7 +203,7 @@ export function useVoice(
         try {
           trace.add("route", { tool: "model", text, history: history.length });
           const res = await askIntentStream(
-            { text, canvas: canvasSummary.current, history },
+            { text, canvas: canvasSummary.current, history, mode: meetingRef.current ? "meeting" : "assistant" },
             {
               onCommand: (c, dsl) => {
                 if (blocked) return;
@@ -417,6 +420,17 @@ export function useVoice(
     [micLevel, notify, session, speech],
   );
 
+  /** Meeting mode: the app listens to people talking to each other and only keeps the diagram in step. Implies always-listen. */
+  const setMeeting = useCallback(
+    (on: boolean) => {
+      localStorage.setItem("vc.meeting", on ? "1" : "0");
+      setMeetingState(on);
+      trace.add("mic", { meeting: on });
+      if (on && !handsFreeRef.current) void setHandsFree(true);
+    },
+    [setHandsFree],
+  );
+
   const toggleListening = useCallback(() => {
     if (handsFreeRef.current) void setHandsFree(false);
     else if (speech.listening) void stopListening();
@@ -439,6 +453,8 @@ export function useVoice(
     busy: inFlight > 0,
     llmModel,
     handsFree,
+    meeting,
+    setMeeting,
     hfPhase: (inFlight > 0 ? "processing" : hearing ? "hearing" : "waiting") as "waiting" | "hearing" | "processing",
     setHandsFree,
     model,

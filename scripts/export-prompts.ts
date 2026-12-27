@@ -1,6 +1,6 @@
 // Writes every prompt the app sends to the model into PROMPTS.md (run: npm run prompts).
 import { writeFileSync } from "node:fs";
-import { EXAMPLES, printAnswer, SYSTEM_PROMPT } from "../server/intent";
+import { EXAMPLES, MEETING_RULES, printAnswer, SYSTEM_PROMPT } from "../server/intent";
 
 const fence = (s: string, lang = "") => `\`\`\`\`${lang}\n${s}\n\`\`\`\``;
 const parts: string[] = [
@@ -25,5 +25,6 @@ EXAMPLES.forEach((ex, i) => {
   parts.push(`### Example ${i + 1}`, "", "User turn:", "", fence(`${ex.canvas.join("\n")}\n\nSaid: ${ex.text}`), "", "Model turn:", "", fence(printAnswer(ex.out.commands, ex.out.say)), "");
 });
 parts.push("## 3. Conversation history", "", "Between the examples and the real request, the last 8 turns of the conversation are sent: what the speaker said, and what the model answered (its commands and say lines, exactly as written). Failures are added as a `# the app could not do this: …` line.", "");
+parts.push("## 4. Meeting mode (added to the prompt when the Meeting switch is on)", "", "The system prompt above, followed by this. The examples where the model answers in words are left out of the request.", "", fence(MEETING_RULES), "");
 writeFileSync("PROMPTS.md", parts.join("\n"));
 console.log(`PROMPTS.md written (${EXAMPLES.length} examples)`);

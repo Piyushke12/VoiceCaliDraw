@@ -97,6 +97,8 @@ export interface IntentRequest {
   canvas: string[];
   /** The last few turns: what the speaker said, and what the assistant answered (its DSL and say lines). */
   history?: Array<{ role: "user" | "assistant"; text: string }>;
+  /** "meeting": the speakers are talking to each other, not to the assistant (see MEETING_RULES). Default "assistant". */
+  mode?: "assistant" | "meeting";
 }
 
 export type IntentResponse =

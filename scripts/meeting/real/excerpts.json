@@ -1,0 +1,1083 @@
+{
+ "source": "Software maintenance meetings: Guide, codebook, and excerpts (Zenodo 8393411, CC0)",
+ "excerpts": [
+  {
+   "id": 1,
+   "turns": [
+    [
+     "A1",
+     "We – we need to make sure the service round robins, um – or do we have one service per – per queue as well? Although, it’s kind of a waste, because then you have some –"
+    ],
+    [
+     "A2",
+     "Um, then, yeah. Then we get more complex in – in how we deploy. Right? If we spin up services, now we’ve gotta have something that’s controlling the services that are running that allocates blah, blah, blah."
+    ],
+    [
+     "A1",
+     "We could do lambdas."
+    ],
+    [
+     "A2",
+     "Mm-hmm."
+    ],
+    [
+     "A1",
+     "That would cost us a lot."
+    ],
+    [
+     "A2",
+     "But yeah, the – the – the lambda can’t sit there and wait."
+    ],
+    [
+     "A1",
+     "It’s too expensive."
+    ],
+    [
+     "A2",
+     "Lambda has to run, execute, be done. And it’s got its own time-outs, too, and then you’re paying as it’s sitting there doing nothing, waiting for a response."
+    ],
+    [
+     "A1",
+     "We – we could do some sort of round robin. And then, if we do have an endpoint that is misbehaving, start applying back pressure, or – or exponential back-off where we – kind of like we do with the Elasticsearch. If – if you take longer than five seconds, then we’re only gonna send you one message every five seconds then. Right? Something like that"
+    ],
+    [
+     "A2",
+     "I’d have to think about it. So, you like the idea about splitting up the – so – so, splitting up, like – So, the evaluator puts an action, then we have an action queue. We have an action topic. Right? And the destinations or the external systems could be queues on the topic. Right? So, when the created one is spun up, we create a listener for that, specifically."
+    ],
+    [
+     "A1",
+     "Yeah."
+    ],
+    [
+     "A2",
+     "The question – the question just becomes, how do you –? How do you deploy that, right?"
+    ],
+    [
+     "A1",
+     "Um, even then, um – I don’t think the queueing – oh, got a cat. Um, even if we redesign the – the queue, uh, mechanism –"
+    ],
+    [
+     "A2",
+     "Mm-hmm."
+    ],
+    [
+     "A1",
+     "Um, it doesn’t really help that our containers could be stuck on sending to a single external system. Um, there’s no – no sort of back pressure that says, “Hey. Stop sending to this – this server because, uh, it’s bad.”"
+    ],
+    [
+     "A2",
+     "Right."
+    ]
+   ]
+  },
+  {
+   "id": 2,
+   "turns": [
+    [
+     "O1",
+     "We might – People might have had plans, but I’m requesting that this week we focus on getting our list of PTR and infrastructures items ready for baggle planning because we’re really cutting it down very close to the wire. And we need to have a list ready for the team to review and refine as needed. So –"
+    ],
+    [
+     "A1",
+     "It sounds like a slogan for the refinement team."
+    ],
+    [
+     "O1",
+     "It does."
+    ],
+    [
+     "A1",
+     "You said something, something to and something and refine. Sounded like a good slogan."
+    ],
+    [
+     "O1",
+     "Oh, I don’t even remember what I just said."
+    ],
+    [
+     "A1",
+     "Me too. It was a perfect catch phrase."
+    ],
+    [
+     "O1",
+     "Okay. So, um, let’s talk about mile chain, then. Top of the list, 26869, Improve monitoring dashboard to indicate potential slowness."
+    ],
+    [
+     "I1",
+     "This is something [person name] wanted me to add into this meeting. Um, so, the thing is this morning some of the environments were down. The machine processing was at scale and then could not – could not serve the request in time. The [confidential] wanted to have a dashboard or something to detect these kind of problems. The machine processing was at scale and then could not – could not serve the request in time. The AV wanted to have a dashboard or something to detect these kind of problems. So, for that, we have information available in Sumo, but we don’t have – we don’t have a dashboard that, you know, people can access. And also, it’s a bit – this problem can be solved in two ways. One is start collecting metrics from this processes themselves. In that way we have it start it with a slide for the presentation. And then it’s easier to create dashboards on that compared to the current way of doing that is like you scan a log. You kind of search through the logs first, then try to kind of, um, interpolate the values from the logs. And then calculate the mathematical functions on it. So, it has been really useful. It’s all because of the superpowers that Sumo Logic has. Um, but, ah, my opinion is like we should go to a standard metrics monitoring but it’s going to take more time."
+    ]
+   ]
+  },
+  {
+   "id": 3,
+   "turns": [
+    [
+     "A1",
+     "That’s okay. I always forget. All right. Any other hot topics before we –"
+    ],
+    [
+     "O1",
+     "We are recording now. [Laughs]"
+    ],
+    [
+     "A1",
+     "Yeah. Any other hot topics before we get started?"
+    ],
+    [
+     "D1",
+     "Not from my side."
+    ],
+    [
+     "O2",
+     "My side."
+    ],
+    [
+     "A1",
+     "Yep. Let’s go down the list, then. Um, performance testing stuff. I think that, um – that this question from [I1] is worth talking about. And in general, our [inaudible] workflow subsystem has been having some issues. So, I think that’s worth talking about. Um, basically, like 12 days ago, um, [person name] was trying to send, uh, automated workflows, uh, out of the [confidential] system, but the entire system was being, uh, clogged by [confidential] or, you know, another phrase for it is like a noisy neighbor. So, because both, um, you know, tenants or clients, whatever, share the same compute layer, um, it is possible for one client to, uh, negatively affect – affect the other, and this is, uh, a case where that happened. Um, so, basically, I think it was backed up like 12 hours or something, because [confidential] had an external system they were sending to. Um, it was responding very slowly, like 30 second responses, and there were millions of automated workflows that were trying to be sent out, but because it was so slow, it was just backing everything up."
+    ],
+    [
+     "A2",
+     "Something that they could just put in like fu@fubar.com?"
+    ],
+    [
+     "A1",
+     "No. It was an actual –"
+    ],
+    [
+     "A2",
+     "It was like a – it was like a DNS that wasn’t resolving, so – or that it wasn’t running. It wasn’t there, so we’d just have to sit there and wait for it to time out, so it would take, like – or – or – or it just got slow."
+    ],
+    [
+     "A1",
+     "Uh, not in this case. Um, and that could happen. That could ha – or even worse."
+    ],
+    [
+     "A2",
+     "Mm-hmm."
+    ]
+   ]
+  },
+  {
+   "id": 4,
+   "turns": [
+    [
+     "A2",
+     "So, we just got the – I got them. We’ve got – Oh, I guess we’ll have [confidential], but [confidential] is still a small site. Yeah."
+    ],
+    [
+     "A1",
+     "So, they only have [confidential] patients."
+    ],
+    [
+     "PE",
+     "Mm-hmm. Yeah, yeah. We reindexed in what? Four hours, six hours."
+    ],
+    [
+     "A1",
+     "How long’s [confidential] take? Like eight –"
+    ],
+    [
+     "A2",
+     "Something like that. It’s not eight. I think it’s like five."
+    ],
+    [
+     "A1",
+     "Five. Okay."
+    ],
+    [
+     "A2",
+     "I think that’s most of a week."
+    ],
+    [
+     "O1",
+     "I – I think – I have a question about – hopefully, it’s quick – um, about the [confidential] Share workflows. Uh, it looks like those are pretty, like, smooth sailing, no real issues when it comes to impacting, um, other clients. Right?"
+    ],
+    [
+     "A2",
+     "Right. Yeah."
+    ],
+    [
+     "O1",
+     "So, uh, [confidential] reached out to me today, and in the next few months they were thinking of onboarding a few more, um, of their clients, which would potentially double the number of calls, um, sending it to [confidential]."
+    ],
+    [
+     "O1",
+     "Are there any concerns – Male Speaker: [Inaudible]"
+    ],
+    [
+     "O1",
+     "Yeah. For sure. For sure. Are there any concerns with that?"
+    ],
+    [
+     "A1",
+     "What if they – what if they increase the size of their database? We’re already heading 90% during [confidential]."
+    ]
+   ]
+  },
+  {
+   "id": 5,
+   "turns": [
+    [
+     "A2",
+     "I’m a – am I missing – I – a – we hadn’t really done anything – that – that – that is what – that is what the feature is, right?"
+    ],
+    [
+     "O2",
+     "Yeah."
+    ],
+    [
+     "A2",
+     "So, to me, there – the – the questioning here is how fast does [confidential] Connect respond which is not [confidential], right, and how fast does the third-party application respond, again, is not anything that’s in our control. So, I’m a little bit confused. What are we trying to test?"
+    ],
+    [
+     "D1",
+     "Okay, [A2]. So, I’ll just give a little background. That both the point that you have raised are correct that what is not in our control, we are not performance testing. But what is in our control is this, that when the user is accessing our [confidential] API. So, for example, when I go and click on my app, and I click on the UI. So, the first, uh, response time which, uh, [audio cuts out] to capture is that how much time does it take for the UI to come up. So, essentially, that means that I’m going back to the API, [confidential] API, and it is responding back to me with a list of applications. So, that is one response time. So, that we wanna do performance parameters. So, for example, if 250 concurrent users are there in the system, all of them click on my app. Are they able to see my apps, uh, slide within two seconds or within whatever seconds, right? So, that is one performance right there. And second one is the endpoint itself. So, when I am accessing the – when I’m accessing the [confidential] application endpoint, uh, is it able to take [audio cuts out] 250 concurrent users simultaneously accessing it. So, essentially, what it is doing is it is hitting our backend and then it is coming back with the response, right. So, there is a UI time that we are interested in and the other one is the API response time that we are instred – interested in given that there is a collection of concurrent users which are using that endpoint at the same time. …"
+    ],
+    [
+     "A2",
+     "Oh, okay. So, it returns the list of accessible applications. Okay. All right. So, one thing you’re gonna l – hit, I mean, if you’re trying to do – is this 250 concurrent user sessions or 250 concurrent requests?"
+    ],
+    [
+     "O2",
+     "Um. Yeah –"
+    ],
+    [
+     "A2",
+     "In the sense – in the – in the sense that a user session, while are you gonna say, “Okay, 250 concurrent users on average hit this endpoint once every 15 minutes which boils it down to only one or two concurrent per minute,” right? So, what – my point is, I’m getting to you can’t do 250 concurrent requests. If you try to do 250 con – concurrent requests, you’re gonna get 429-ed because we’ve got every endpoint limits any site from making, was it, 100 concurrent requests, right, 100 or 150 is the default. A hundred or 150 –"
+    ],
+    [
+     "Q1",
+     "I think it’s a – I think it’s 100. That’s ss – good."
+    ],
+    [
+     "A2",
+     "– a hundred concurrent requests for any site on any endpoint. So, I, you know, there’s a reason why we just don’t, you know, allow a site to, you know, we restrict a site on the number of concurrent requests. Because it’s an order of magnitude difference between a number of concurrent requests and a number of concurrent sessions. So, 250 concurrent requests say to login is like 25,000 people concurrently in – on the application."
+    ]
+   ]
+  },
+  {
+   "id": 6,
+   "turns": [
+    [
+     "O1",
+     "Before moving on, um, I think, uh, if you’re planning on creating just a pretty simple mock-up for what the front end’ll look like, I, um, I think that’ll help me as well. I know, um, this morning or your last night, I mentioned some other config settings, and then also there is that other ticket regarding configurations for encounters. So, I would like to – it would be cool if we could collaborate on it and make sure that – oh, wow. You already have everything, okay. Great."
+    ],
+    [
+     "O2",
+     "Yes, I’m – I’m – I’m on it. So, I’ll share this – all the screens with you."
+    ],
+    [
+     "O1",
+     "Yeah."
+    ],
+    [
+     "O2",
+     "Okay."
+    ],
+    [
+     "O1",
+     "Okay, thank you. I appreciate it."
+    ],
+    [
+     "O2",
+     "Thank you."
+    ],
+    [
+     "A1",
+     "I will say that, um, [confidential] did not have a UI for the lab or the mappings, so. It would be something new, I guess."
+    ],
+    [
+     "O1",
+     "So, would the –"
+    ],
+    [
+     "O2",
+     "[confidential] – [confidential] has it. I don’t know if we are talking the same, but, um, I don’t know if you’re talking about these mappings. Are you talking about this?"
+    ],
+    [
+     "A1",
+     "Yeah, I can show my screen really quick."
+    ],
+    [
+     "O2",
+     "Yeah, and even – even this mapping is there. And it is configurable there."
+    ],
+    [
+     "A1",
+     "Yeah, it’s kind of – well, it’s not pretty. It’s kind of – kind of ugly, right, um."
+    ],
+    [
+     "O2",
+     "Yeah."
+    ],
+    [
+     "A1",
+     "Okay. So, you’re just talking about the ugly one. So, the – the [inaudible – crosstalk] just like the – the raw json setting."
+    ],
+    [
+     "O2",
+     "Yeah."
+    ],
+    [
+     "A1",
+     "Okay, yeah. I was just – yeah. You probably wanna do something a little better than that."
+    ],
+    [
+     "O2",
+     "Yeah. Yeah. Because it is – yeah, ugly and it is not usability from the perspective for the non-technical person, uh, sorry, the technical person, sorry, non-technical person does not get what to do. Okay. Okay. I’ll share all the screenshots with you once I’m done, um. Okay. We discuss – recently, we started refining this, and if our story, this goal for third-party application feature and finally, we decided some scope. Um, [D1], are you there? [D1], and, [D3], because I’ll need your help here."
+    ]
+   ]
+  },
+  {
+   "id": 7,
+   "turns": [
+    [
+     "M1",
+     "Hey [A1], can we update the list of the names over there."
+    ],
+    [
+     "A1",
+     "Yeah. [Chuckle]"
+    ],
+    [
+     "M1",
+     "Because I think [I1] was the only one who’s current over there."
+    ],
+    [
+     "A1",
+     "Yeah. It’s really hard to find that list as well. Here it is. We might wanna create a – if we were adding a lot of people, we – we even might wanna put it like, on a more prominent page. But for now, we’ll just set it here. You can still talk to [person name] if you want."
+    ],
+    [
+     "M1",
+     "Well, we can put his name last. I wouldn’t want to bother him."
+    ],
+    [
+     "A1",
+     "Um, ask the [confidential] dev ops – I’ll just say, post in on the channel. Manager approval is – management approval is required. Yeah, so once you have that, um, then you – I don’t know. We’ll probably have to put together a – a training session or something because, um, it’s definitely not –"
+    ],
+    [
+     "A2",
+     "It’s information overload."
+    ],
+    [
+     "A1",
+     "It’s pretty  – it’s very opsy after that. Right? [Laugh] Need to know – know your, uh, – your Linux pretty well, and how to use Vault, and get your – how to get the – all that. Use all – we have some scripts that we use here."
+    ],
+    [
+     "A2",
+     "Which – which script to use?"
+    ],
+    [
+     "A1",
+     "We all have our like, our preferences. I use, uh, I think one of [confidential]’s Vault scripts."
+    ],
+    [
+     "A2",
+     "[Inaudible – crosstalk]"
+    ],
+    [
+     "A1",
+     "I know [I1] has one, and [person name] had one. So [laugh] –"
+    ],
+    [
+     "A2",
+     "[person name] had one I use."
+    ],
+    [
+     "A1",
+     "[person name] had one. [Laugh] So, everyone has their own Vault scripts, but they all kinda work. They’re all kinda the same thing. That will part – be part of our Vault playbook, and a [confidential] playbook, and then Postgres from [confidential], something like that. Okay, so action item is that we need to request the administrative role for [D2], and if D4 did get it, we can take it away from him."
+    ],
+    [
+     "A2",
+     "Oh, um, who over there – I thought  [inaudible – crosstalk]"
+    ]
+   ]
+  },
+  {
+   "id": 8,
+   "turns": [
+    [
+     "O2",
+     "Right. This question is specifically for reset because reset wasn’t part of the ticket originally. So, will that cause any problem?"
+    ],
+    [
+     "A1",
+     "So, it’s the same thing as changing it to something else, right. Reverting it is no different than it to anything else."
+    ],
+    [
+     "O2",
+     "Mm-hmm. Okay. How should – for us to –"
+    ],
+    [
+     "O1",
+     "Yeah, ‘cause – so, I think what [A1] is trying to say is that, um, if we’re gonna create a task that can take a configuration and, um, modify what’s being displayed in those tabs, then it should be able to take that same, um, reset and put and do the same thing to the system. So, it shouldn’t – should be the same task that’s leveraged. It’s just one’s the default, you know."
+    ],
+    [
+     "O2",
+     "Mm-hmm, yeah."
+    ],
+    [
+     "A1",
+     "I guess a question would be, um, for the group. Currently, we’s hard – we don’t hard – we actually persist the type in Elasticsearch and Postgres. You know, so it – it’ll take a while for [confidential]. You wanna make a change and d – and do the mapping. Is there an NFR for how long it should take? Because I think right now, it’d probably take uh, at least a maybe like a day to process all the results and set the new type. Or should we consider doing something with the – at query time for Elasticsearch?"
+    ],
+    [
+     "O2",
+     "Mm-hmm."
+    ],
+    [
+     "A1",
+     "Um, is – is there NFR for this, or is it okay for it take – maybe that will help make the decision. Um, ‘cause currently, we do set the value in Elasticsearch and Postgres. But we could probably change that to do something at query time depending on what the NFR is."
+    ],
+    [
+     "O1",
+     "Um, so, in discus – I don’t know if you’ve asked the question, [O1], but today that actually came up when we had the meeting with [person name] and he, um, just one data point was that he thinks okay if it could take a day. But it’s not okay if it – this sort of thing takes like a week or even a few days."
+    ],
+    [
+     "O2",
+     "Okay."
+    ],
+    [
+     "O1",
+     "So, I would say within – like within a day. Obviously, the quicker the better, but I know I have to be realistic as well."
+    ],
+    [
+     "O2",
+     "So, can we take the baseline at least for like for document rendition, we keep that 24 hours, right. So, can we keep the same baseline here?"
+    ],
+    [
+     "A1",
+     "It’s a little different. I don’t know if –"
+    ],
+    [
+     "O2",
+     "Okay."
+    ],
+    [
+     "A1",
+     "– I don’t know if it’s comparable to that. This’d be more comparable to changing the consent value and then it has to reindex patiet – the, you know, patient set."
+    ],
+    [
+     "O2",
+     "Okay. Okay."
+    ],
+    [
+     "A1",
+     "So, I don’t know what the NFR is for that."
+    ],
+    [
+     "O2",
+     "Okay. I was about to ask that. Are our – is any client is happy with the indexing or consent  reindexing, um, performance? Or what is –"
+    ],
+    [
+     "A1",
+     "They’re probably not aware of it."
+    ],
+    [
+     "O2",
+     "Okay."
+    ]
+   ]
+  },
+  {
+   "id": 9,
+   "turns": [
+    [
+     "A1",
+     "We aren’t really good at looking at code review checklists. I’ll just –"
+    ],
+    [
+     "A2",
+     "Yeah. That’s true, I think."
+    ],
+    [
+     "A1",
+     "I don’t think anyone ever looks at it."
+    ],
+    [
+     "Q1",
+     "The most – the most important thing here is that – is that everybody involved learns from it. Right?"
+    ],
+    [
+     "A1",
+     "Yeah. Um –"
+    ],
+    [
+     "M1",
+     "Well, I would want it to go over and be on everybody involved. It needs to be to every team member if you don’t know about it."
+    ],
+    [
+     "A1",
+     "We could, um, – so we could just highlight it once on Slack. Or could add it to a page. It’s hard to – unless we somehow get, um, people to look at the checklists. We could forget, or we could –"
+    ],
+    [
+     "A2",
+     "Well, if you get –"
+    ],
+    [
+     "M1",
+     "Isn’t that part of the quarterly review, the checklist is like, hey if I’m gonna be writing scripts then it’s part of this process."
+    ],
+    [
+     "A2",
+     "It’s – this – this is not just restricted to strips – scripts. This is like, in our entire code base, [electronic tone] where we always open cursors, and we always iterate over them, and we always open up a second connection. It’s just standard best practice. Only practice, I mean, it – it –"
+    ],
+    [
+     "A1",
+     "Yeah. It’s a – can we add it to like a code scanner or something? Or is it too – too crazy."
+    ],
+    [
+     "A2",
+     "Oh, that – that would be – that would be incredibly useful if – if [chuckle] – if the static code analysis could figure this one out."
+    ],
+    [
+     "M1",
+     "You open a cursor and make sure it’s closed also?"
+    ],
+    [
+     "A2",
+     "It’s more like, if you open a cursor, you can’t use that connection again as long as that cursor is open."
+    ],
+    [
+     "M1",
+     "So, at a minimum, you’re saying there needs to be some kind of a best practices document? Just – and then as part of a – a VR review also? Or a code review, whatever we wanna do."
+    ],
+    [
+     "A1",
+     "Yeah. I mean, ideally it would be caught in code review. Um, something that you know we’ve – I think [person name] was the first one that was bit by it, and ever since then we’ve been catching each other on it. Um, –"
+    ]
+   ]
+  },
+  {
+   "id": 10,
+   "turns": [
+    [
+     "I1",
+     "Your [confidential] in your VPC."
+    ],
+    [
+     "A1",
+     "Oh, that’s true. We could – we could sell [confidential] now in your, uh, VPC."
+    ],
+    [
+     "I1",
+     "Yeah."
+    ],
+    [
+     "A1",
+     "Direct connect. We might have clients that might use that, actually. Uh, if they don’t want to have a public [confidential], there’s a private one. They…"
+    ],
+    [
+     "I1",
+     "Right, yeah."
+    ],
+    [
+     "A1",
+     "But, yeah, good. Good idea. A private H – a private HIE –"
+    ],
+    [
+     "I1",
+     "Mm-hmm."
+    ],
+    [
+     "A1",
+     "– we’ll call it or something. Cool. That was actually a chance to use Envoy, which was pretty neat as well."
+    ],
+    [
+     "M1",
+     "Yeah. So, does – does that mean that if clients don’t wanna be in this multi-tenant environment they will pay more and be in their own VPC?"
+    ],
+    [
+     "A1",
+     "It just means they wouldn’t have a public endpoint."
+    ],
+    [
+     "I1",
+     "Yeah, they’ll be running their application just like we currently do, but it will not be exposed to internet. It will be exposed only in their private database [Confidential]."
+    ],
+    [
+     "M1",
+     "Okay. But it will still be a shared architecture still?"
+    ],
+    [
+     "I1",
+     "Yeah. Nothing changes before it gets to the application. It’s just how the client will connect to it."
+    ],
+    [
+     "A1",
+     "It’s like going through like the private door rather than the public door at the –"
+    ],
+    [
+     "A2",
+     "Sort of the – a private API."
+    ],
+    [
+     "A1",
+     "– club."
+    ],
+    [
+     "I1",
+     "Mm-hmm."
+    ],
+    [
+     "A1",
+     "Cool. Um, okay. So, [O1], we have 20 minutes, I guess. Um, [O1] wanted us to look at this – it’s no longer really a quadrant. Um, I don’t know. What – what do you guys call this? A, uh…"
+    ],
+    [
+     "A2",
+     "Prio – prioritization scoping."
+    ],
+    [
+     "A1",
+     "Tri…"
+    ],
+    [
+     "A2",
+     "Triplex."
+    ],
+    [
+     "I1",
+     "Trident?"
+    ],
+    [
+     "A2",
+     "Is that trifecta?"
+    ],
+    [
+     "A1",
+     "It’s like six boxes, right? So, sex…"
+    ],
+    [
+     "A2",
+     "Sextuplet?"
+    ]
+   ]
+  },
+  {
+   "id": 11,
+   "turns": [
+    [
+     "A2",
+     "Well, I mean, they just – they just don’t use – they don’t utilize a lot of our stuff. Right? They just very specific. They’re just – they’re just matched. They’re just calling that finding point."
+    ],
+    [
+     "A1",
+     "Oh, it’s –"
+    ],
+    [
+     "A2",
+     "So, we just got the – I got them. We’ve got – Oh, I guess we’ll have [confidential], but [confidential] is still a small site. Yeah."
+    ],
+    [
+     "A1",
+     "So, they only have 300,000 patients."
+    ],
+    [
+     "A2",
+     "Mm-hmm. Yeah, yeah. We reindexed in what? Four hours, six hours."
+    ],
+    [
+     "A1",
+     "How long’s [confidential] take? Like eight –"
+    ],
+    [
+     "A2",
+     "Something like that. It’s not eight. I think it’s like five."
+    ],
+    [
+     "A1",
+     "Five. Okay."
+    ],
+    [
+     "A2",
+     "I think that’s most of a week."
+    ],
+    [
+     "O1",
+     "I – I think – I have a question about – hopefully, it’s quick – um, about the [confidential] workflows. Uh, it looks like those are pretty, like, smooth sailing, no real issues when it comes to impacting, um, other clients. Right?"
+    ],
+    [
+     "A2",
+     "Right. Yeah."
+    ],
+    [
+     "O1",
+     "So, uh, [client name], uh, [confidential] owner, reached out to me today, and in the next few months they were thinking of onboarding a few more, um, of their clients, which would potentially double the number of calls, um, sending it to [confidential]."
+    ],
+    [
+     "O1",
+     "Are there any concerns – Male Speaker: [Inaudible]"
+    ],
+    [
+     "O1",
+     "Yeah. For sure. For sure. Are there any concerns with that?"
+    ],
+    [
+     "A1",
+     "What if they – what if they increase the size of their database? We’re already heading 90% during –"
+    ],
+    [
+     "O1",
+     "Oh, they are?"
+    ],
+    [
+     "A2",
+     "That’s okay. That’s not hard to increase. It’s just –"
+    ],
+    [
+     "A1",
+     "Yeah. That’s not hard."
+    ]
+   ]
+  },
+  {
+   "id": 12,
+   "turns": [
+    [
+     "O1",
+     "From the beginning, huh [A1]."
+    ],
+    [
+     "A1",
+     "That’s okay. I always forget. All right. Any other hot topics before we –"
+    ],
+    [
+     "O1",
+     "We are recording now. [Laughs]"
+    ],
+    [
+     "A1",
+     "Yeah. Any other hot topics before we get started?"
+    ],
+    [
+     "D1",
+     "Not from my side."
+    ],
+    [
+     "O2",
+     "My side."
+    ],
+    [
+     "A1",
+     "Yep. Let’s go down the list, then. Um, performance testing stuff. I think that, um – that this question from [I1] is worth talking about. And in general, our [inaudible] workflow subsystem has been having some issues. So, I think that’s worth talking about. Um, basically, like 12 days ago, um, [Confidential] was trying to send, uh, automated workflows, uh, out of the [Confidential] system, but the entire system was being, uh, clogged by [Confidential] or, you know, another phrase for it is like a noisy neighbor. So, because both, um, you know, tenants or clients, whatever, share the same computer layer, um, it is possible for one client to, uh, negatively affect – affect the other, and this is, uh, a case where that happened. Um, so, basically, I think it was backed up like 12 hours or something, because [confidential] had an external system they were sending to. Um, it was responding very slowly, like 30 second responses, and there were millions of automated workflows that were trying to be sent out, but because it was so slow, it was just backing everything up."
+    ],
+    [
+     "A2",
+     "Something that they could just put in like fu@fubar.com?"
+    ],
+    [
+     "A1",
+     "No. It was an actual –"
+    ],
+    [
+     "A2",
+     "It was like a – it was like a DNS that wasn’t resolving, so – or that it wasn’t running. It wasn’t there, so we’d just have to sit there and wait for it to time out, so it would take, like – or – or – or it just got slow."
+    ],
+    [
+     "A1",
+     "Uh, not in this case. Um, and that could happen. That could ha – or even worse."
+    ]
+   ]
+  },
+  {
+   "id": 13,
+   "turns": [
+    [
+     "A1",
+     "We’re glad to have you. Um, it’s part of – she’s part of [person name]’s old professor’s research group, if that makes sense. So, he’s the one who set this up."
+    ],
+    [
+     "M1",
+     "Cool."
+    ],
+    [
+     "A1",
+     "Um, I’ll share my screen. Cool. Um, are there any hot topics? I know there is a partnership going on. If there’s any questions about that from the [confidential] team we can talk about that, or we can get into other topics."
+    ],
+    [
+     "O1",
+     "Um, actually, I, um, didn’t have a chance before I took a break from work this afternoon to, um, review what happened with the support case, but, uh, can you guys just do a high-level summary of what happened and where we’re currently at? Um, so maybe we can discuss what we need to do, or hand off to the [confidential] team, or – or if that’s already been done, I’m – I’m just not sure actually."
+    ],
+    [
+     "A1",
+     "Um, well, the issue’s in test, so it’s not a real high priority support item, I would say."
+    ],
+    [
+     "O1",
+     "Oh, okay."
+    ],
+    [
+     "A1",
+     "Um, although it is a high – high priority client, so you can weight that however you wish. But basically, it looks like, um, we’re getting a lot of errors coming out of the API. Um, part of it may be due to rate limiting from Cognito, a common issue we’ve seen. Um, they also might be having some issues or some misunderstandings with how off zero and user accounts are supposed to work. So, um, there’s just a bunch to digest. So, yeah."
+    ],
+    [
+     "O1",
+     "Okay. So, is that, um, something actionable that someone’s working on at this moment in time?"
+    ],
+    [
+     "A1",
+     "It looks like [D2] volunteered to look into it. I don’t know if the [confidential] teams have some sort of –"
+    ],
+    [
+     "D2",
+     "I just got into this chat."
+    ],
+    [
+     "O2",
+     "We just got to know that now, so I have just tagged, uh, [D2] in mine, so nobody has started looking into it yet."
+    ],
+    [
+     "O1",
+     "Okay."
+    ],
+    [
+     "A1",
+     "I think that’s fine. Um, we’ll just hand it off. Um, you know, it’s something that was just enabled yesterday. It’s on their test environment. It’s gonna be a little rocky to start out with, so, um, it’s probably best that [team in India] look at it to begin with."
+    ]
+   ]
+  },
+  {
+   "id": 14,
+   "turns": [
+    [
+     "A2",
+     "It’s for funsies here."
+    ],
+    [
+     "A1",
+     "Well, we already asked for it."
+    ],
+    [
+     "A2",
+     "It was, uh, this one, I think."
+    ],
+    [
+     "A1",
+     "Has, uh, [confidential] got their, uh, Amazon accounts yet?"
+    ],
+    [
+     "O1",
+     "Oh, yeah. Wanted to, uh, follow up with that."
+    ],
+    [
+     "A2",
+     "Do you see that?"
+    ],
+    [
+     "A1",
+     "That was funny."
+    ],
+    [
+     "O1",
+     "Oh, wow."
+    ],
+    [
+     "A2",
+     "And so, this is on – I can’t even. So, what’s on there? Zero instance. I just picked on that because it’s 11 – Oh. That’s – that’s the reader. So, look at that.The CPU is higher on the read replica right now. Then if we look on their writer – Let’s look at that over the last week. I mean, it’s snoozing, and that’s only a 4X large. It’s not even that big. [confidential]’s at 12. So, yeah, right now they’re, you know, 1/3 – database-wise, 1/3 of the cost of [confidential], and they don’t seem to be even working very hard."
+    ],
+    [
+     "A1",
+     "Slackers."
+    ],
+    [
+     "A2",
+     "Slackers."
+    ],
+    [
+     "O1",
+     "[Laughs]"
+    ],
+    [
+     "A1",
+     "So, yeah, I think the more load is fine, probably."
+    ],
+    [
+     "A2",
+     "Oh, yeah. Again – Yeah, if they double it – I don’t – I don’t think we’ll – We’ll just have to monitor and make sure it’s okay."
+    ],
+    [
+     "A2",
+     "But didn’t we see something?"
+    ],
+    [
+     "A1",
+     "We should try to even out those spikes. Yeah."
+    ]
+   ]
+  },
+  {
+   "id": 15,
+   "turns": [
+    [
+     "A2",
+     "I had had this whole thing of – this whole journey we’ve been through testing, right. I remember when I started on this project. Everything was running API tests, right?"
+    ],
+    [
+     "A1",
+     "Yeah."
+    ],
+    [
+     "A2",
+     "They’re really were no unit tests. Everything was the exact same sorta, you know, end-to-end testing up to the API."
+    ],
+    [
+     "A1",
+     "Which has its value, but it they are slow. They are slow."
+    ],
+    [
+     "A2",
+     "Oh, yeah. They are slow, but now you’re trying to do the exact same thing and replicate that in Selenium, and that’s what we did. The same – w – when we had all this API tests that tests, you know, in – in [person name] fashion, every, you know, every possible combination of – of interacting with an API. And then we said, “Oh, okay. Let’s do this same thing except with – with, uh, with the front end involved and try to drive it through Selenium.”"
+    ],
+    [
+     "A1",
+     "Yeah, mistakes were made, um."
+    ],
+    [
+     "A2",
+     "Yes."
+    ],
+    [
+     "A1",
+     "So, here are the two test runs, [A2], and it looks like DB – or sorry, Merge runs everything for UI."
+    ],
+    [
+     "A2",
+     "Oh, okay. We got live site there?"
+    ],
+    [
+     "A1",
+     "Yeah."
+    ],
+    [
+     "A2",
+     "Live site, local code, local test. Okay. It’s just – it’s just everything except all the, uh, mm, perfect."
+    ],
+    [
+     "A1",
+     "t’s good to know."
+    ],
+    [
+     "A2",
+     "Yeah, [inaudible – crosstalk]."
+    ],
+    [
+     "A1",
+     "You had me worried for a second there. I’m like, “Oh, no.”"
+    ],
+    [
+     "A2",
+     "Wow, so, that means it’s doing all our API testing in there as well?"
+    ],
+    [
+     "A1",
+     "Yeah. Yeah."
+    ],
+    [
+     "A2",
+     "And live site, guess so."
+    ],
+    [
+     "A1",
+     "All the live ones, you know, some of ‘em are still local, but."
+    ],
+    [
+     "A2",
+     "Well, yeah, we got the – so – so – so, we have all of the API end-to-end. Remember that? I think [person name] is the one that sort of reorganized our tests so that our API tests we call end-to-end – back end – back end end-to-end and front end end-to-end. And the back end end-to-end are split into two, one live site, and one not live site. The idea was to get ‘em all of off live site. Live site is actually we stand up. We deploy the code. Non-live site is like integration tests. It’s run in memory."
+    ]
+   ]
+  },
+  {
+   "id": 16,
+   "turns": [
+    [
+     "O1",
+     "Well, [person name] has asked me to keep track of the cost difference, um, between, you know – We know when they went live with their workflows and, um, you know, when they – when they weren’t live. So, uh, I don’t know what his intentions are with that, but – because he’s asking for it."
+    ],
+    [
+     "A1",
+     "Um, well their costs won’t change because, um, we haven’t changed the size of their database. So –"
+    ],
+    [
+     "O1",
+     "So, we’re not paying for – a small portion for each – for any of the transactions that they’re sending?"
+    ],
+    [
+     "A2",
+     "It’s – that’s really hard to do."
+    ],
+    [
+     "A1",
+     "You can’t tell. [Laughs]"
+    ],
+    [
+     "A2",
+     "Yeah."
+    ]
+   ]
+  },
+  {
+   "id": 17,
+   "turns": [
+    [
+     "A2",
+     "We might want to consider, instead of going through the complexity of the Rabbit queues, just saying, well, you know, that it’s an order of magnitude fewer messages that are actually sent than are evaluated. So, maybe we do, maybe we just – they go, you know, they evaluate our runs and – and when it gets an action, it inserts it in the action table. And some of the [inaudible] systems are just polling that table and sending them out journal system style."
+    ],
+    [
+     "A1",
+     "[Laughs] Ugh. That for – As long as we aren’t doing a lot of updates for that. I don’t know if we can get a way of not doing updates. That’s the problem."
+    ],
+    [
+     "A2",
+     "Yeah. Yeah. You – you have to. Right?"
+    ],
+    [
+     "A1",
+     "Our, um, Postgres tuning is already pretty bad. I don’t wanna make it any worse. Um, it’s something we can POC, and we need to schedule it anyways. Um, but it is something we need to put on the radar, maybe for next bagel. It is a very important part of – of the system, and we need to be taking small steps to try and get it up – up to snuff."
+    ],
+    [
+     "A2",
+     "Yeah. I agree."
+    ]
+   ]
+  },
+  {
+   "id": 18,
+   "turns": [
+    [
+     "M1",
+     "Hey, [A2]. I'm just curious how did the Redis get reset?"
+    ],
+    [
+     "A1",
+     "Well,  do you want to explain the – the – the background?"
+    ],
+    [
+     "D2",
+     "Yeah. So, actually whenever we do any access or additional ID setup, we have to, um, clear the cache, Redis cache. So, that will be – because we are getting all this information. But that is necessary not from just – uh, instead of calling Cognito on everything. So, in the – as they already have misconfigured their account and the third person auditing is the SS enabled. So, in that case, um, we have to restart the  we have to clear the cache . But I – so, this is better. I start like one environment wouldn't have one . So, that's I – a selector ."
+    ],
+    [
+     "M1",
+     "Okay. So, did that cause an outage for all the other clients?"
+    ],
+    [
+     "D2",
+     "That broke the container. So."
+    ],
+    [
+     "A2",
+     "Wait. It wasn't an outage. Right? Um. It was just, uh – what was – what was the net effect?"
+    ],
+    [
+     "A1",
+     "Oh, we lost a lot of, um…"
+    ],
+    [
+     "A2",
+     "Oh, we were getting dead letters. Right?"
+    ],
+    [
+     "A1",
+     "Yeah. We lost a lot of like internal requests. Right. So, that would result in 500 error or unknown other problems. [laughs]"
+    ]
+   ]
+  }
+ ]
+}

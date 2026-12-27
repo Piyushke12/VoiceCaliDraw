@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXAMPLES, intentTurns, printAnswer, SYSTEM_PROMPT } from "./intent";
+import { EXAMPLES, intentTurns, MEETING_RULES, printAnswer, SYSTEM_PROMPT, systemFor } from "./intent";
 
 describe("one request = examples + recent conversation + the new line", () => {
   const canvas = ['#1 rectangle "Server" x=1 y=1 w=1 h=1', "selected: none"];
@@ -25,5 +25,13 @@ describe("one request = examples + recent conversation + the new line", () => {
   });
   it("tells the model how to talk back", () => {
     expect(SYSTEM_PROMPT).toContain("Talking back");
+  });
+  it("meeting mode adds the scribe rules and drops the examples where the model talks", () => {
+    expect(systemFor("meeting")).toContain(MEETING_RULES);
+    expect(systemFor("assistant")).toBe(SYSTEM_PROMPT);
+    expect(systemFor(undefined)).toBe(SYSTEM_PROMPT);
+    const talking = EXAMPLES.filter((e) => e.out.say?.length).length;
+    expect(talking).toBeGreaterThan(0);
+    expect(intentTurns(canvas, "hi", [], "meeting").length).toBe((EXAMPLES.length - talking) * 2 + 1);
   });
 });

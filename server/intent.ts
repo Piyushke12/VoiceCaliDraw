@@ -65,7 +65,7 @@ Rules:
 - arrange: "below each other"/"stacked"/"vertically" → layout=column; "side by side"/"in a row" → layout=row.
 - strays: removes arrows that have a loose end (shown as "(loose end)" in the canvas list). Use it for "remove the unnecessary / useless / stray / broken / dangling / incorrect arrows" when no arrow is named. NEVER delete an arrow that is attached at both ends unless the speaker names both of its ends.
 - dup copies an element exactly; use it only when asked to duplicate or copy. "Separate X for each kind" means new, individually labelled elements.
-- tidy: for "tidy up", "clean up the layout", "arrange everything nicely", "make it neat".
+- tidy: for "tidy up", "clean up the layout", "arrange everything nicely", "make it neat", "make this clearer / easier to read". The app lays the whole diagram out itself (flow left to right, boxes in line, databases under the service that uses them): write just tidy, never move boxes one by one for it.
 - Don't add placement to create statements just to keep things apart: the app automatically places new elements beside what they connect to (callers on the left, callees on the right). "near X"/"next to X" → right=X. "to X"/"into X"/"in X" → in=X. nudge: dir= (left right above below) plus amount= in pixels.
 - Text on a line/arrow/connection ("write X on the line from A to B", "data from A to B travels as X", "the arrow between A and B should say X") → = #A~>#B text="X". If no arrow exists yet, write the arrow with label="X".
 - Spoken acronyms: letters said one by one or misheard ("cek", "C E K", "see e k", "CE key", "CK") → write the acronym in capitals, e.g. CEK. Keep acronyms the speaker clearly means in capitals ("API", "JWT", "TLS"). scale: factor=1.4 bigger, 0.7 smaller, 2 double, 0.5 half.
@@ -299,6 +299,24 @@ export async function retryTransient<T>(fn: () => Promise<T>, canRetry: () => bo
   }
 }
 
+/**
+ * Added to the prompt when the app is in Meeting mode: the model listens to people talking to each other and keeps the
+ * diagram in step with the design they describe. It does not take orders, advise, or invent.
+ */
+export const MEETING_RULES = `MEETING MODE (this overrides everything above that says otherwise):
+You are not being spoken to. You are listening to a meeting of several people talking to each other, and your only job is to keep the diagram on the whiteboard in step with the design they are describing, like a careful note-taker drawing along.
+- Draw only what the speakers actually state: components they name, and connections, containment or flow they describe. Never add a component, a technology, a label or an arrow that nobody said.
+- An option that is only floated ("we could do lambdas", "maybe Kafka?", "or SQS, whichever") is not part of the design yet. Draw it once the group settles on it ("let's use Kafka", "so the service publishes to Kafka"). If they reject it, leave it out or remove it.
+- Show the latest decision, not the history of the discussion: when they change their mind, edit the diagram (relabel, reconnect, delete) so it matches what they decided last.
+- Keep the diagram at the level of the main parts of the system: services, data stores, queues, external systems and how data flows between them. Leave out people, deadlines, deployment tooling, individual settings and numbers.
+- Ignore small talk, scheduling, questions, opinions, complaints, problems that are only described, and acknowledgements ("mm-hmm", "right", "yeah"). Answer exactly: none
+- Never explain, advise, suggest, summarise or ask. Never write a say line, unless a person speaks to you directly by name ("canvas", "hey canvas"): then answer in one short say line, and draw only if they ask you to.
+- Do not tidy or rearrange on your own; the app lays out connections itself.
+- When in doubt, answer: none`;
+
+export type IntentMode = "assistant" | "meeting";
+export const systemFor = (mode: IntentMode | undefined): string => (mode === "meeting" ? `${SYSTEM_PROMPT}\n\n${MEETING_RULES}` : SYSTEM_PROMPT);
+
 /** What the status endpoint reports: is any model configured, and which one answers first. */
 export function intentConfig(env: Record<string, string | undefined>) {
   const providers = providersFromEnv(env);
@@ -311,9 +329,10 @@ export function printAnswer(commands: LlmCommand[], say: string[] = []): string 
 }
 
 /** The examples as conversation turns, then the recent conversation, then the new request (the canvas is only attached to the newest one). */
-export function intentTurns(canvas: string[], text: string, history: HistoryTurn[] = []): Turn[] {
+export function intentTurns(canvas: string[], text: string, history: HistoryTurn[] = [], mode: IntentMode = "assistant"): Turn[] {
   return [
-    ...EXAMPLES.flatMap((ex): Turn[] => [
+    // In a meeting the model never talks, so the examples where it answers in words are left out.
+    ...EXAMPLES.filter((ex) => mode !== "meeting" || !ex.out.say?.length).flatMap((ex): Turn[] => [
       { role: "user", text: `${canvasBlock(ex.canvas)}\n\nSaid: ${ex.text}` },
       { role: "model", text: printAnswer(ex.out.commands, ex.out.say) },
     ]),
@@ -323,6 +342,7 @@ export function intentTurns(canvas: string[], text: string, history: HistoryTurn
 }
 
 const validRequest = (req: IntentRequest) =>
+  (req?.mode === undefined || req.mode === "assistant" || req.mode === "meeting") &&
   typeof req?.text === "string" && !!req.text.trim() && req.text.length <= 2000 && Array.isArray(req.canvas) && (req.history === undefined || (Array.isArray(req.history) && req.history.length <= 24 && req.history.every((h) => (h?.role === "user" || h?.role === "assistant") && typeof h.text === "string" && h.text.length <= 6000)));
 /** The last turns of the conversation the browser sends with each request. */
 export type HistoryTurn = { role: "user" | "assistant"; text: string };
@@ -354,13 +374,13 @@ export async function runIntent(req: IntentRequest, env: Record<string, string |
   const providers = providersFromEnv(env);
   if (!providers.length) return { ok: false, code: "not_configured", error: NOT_CONFIGURED };
   if (!validRequest(req)) return { ok: false, code: "bad_request", error: "Expected { text, canvas[] }." };
-  const turns = intentTurns(req.canvas.map(String), req.text, req.history);
+  const turns = intentTurns(req.canvas.map(String), req.text, req.history, req.mode);
   const t0 = Date.now();
   let winner: Provider = providers[0];
   try {
     const text = (
       await retryTransient(() =>
-        collect(hedged(providers, { system: SYSTEM_PROMPT, turns, maxTokens: 2048, thinking: "minimal", signal: AbortSignal.timeout(TIMEOUT_MS) }, hedgeMs(env), (p) => (winner = p))),
+        collect(hedged(providers, { system: systemFor(req.mode), turns, maxTokens: 2048, thinking: "minimal", signal: AbortSignal.timeout(TIMEOUT_MS) }, hedgeMs(env), (p) => (winner = p))),
       )
     ).trim();
     const { commands: compiled, errors } = compileDsl(text.split("\n").filter((l) => !l.trimStart().startsWith("say ")).join("\n"));
@@ -393,7 +413,7 @@ export async function runIntentStream(
   const providers = providersFromEnv(env);
   if (!providers.length) return emit({ type: "error", code: "not_configured", error: NOT_CONFIGURED });
   if (!validRequest(req)) return emit({ type: "error", code: "bad_request", error: "Expected { text, canvas[] }." });
-  const turns = intentTurns(req.canvas.map(String), req.text, req.history);
+  const turns = intentTurns(req.canvas.map(String), req.text, req.history, req.mode);
 
   const t0 = Date.now();
   let count = 0;
@@ -430,7 +450,7 @@ export async function runIntentStream(
       }
     };
     const stop = signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), signal]) : AbortSignal.timeout(TIMEOUT_MS);
-    for await (const text of hedged(providers, { system: SYSTEM_PROMPT, turns, maxTokens: 2048, thinking: "minimal", signal: stop }, hedgeMs(env), (p) => (winner = p))) {
+    for await (const text of hedged(providers, { system: systemFor(req.mode), turns, maxTokens: 2048, thinking: "minimal", signal: stop }, hedgeMs(env), (p) => (winner = p))) {
       buf += text;
       let nl: number;
       while ((nl = buf.indexOf("\n")) >= 0) {

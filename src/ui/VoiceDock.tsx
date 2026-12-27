@@ -19,6 +19,9 @@ interface Props {
   handsFree: boolean;
   hfPhase: "waiting" | "hearing" | "processing";
   onToggleHandsFree: () => void;
+  /** Meeting mode: listen to people talking to each other and only draw what they decide. */
+  meeting: boolean;
+  onToggleMeeting: () => void;
   onToggleMic: () => void;
   onSubmitText: (text: string) => void;
   /** The chat panel has its own text box, so the dock keeps only the mic and status. */
@@ -190,6 +193,19 @@ export function VoiceDock(p: Props) {
             <span className="vc-switch-thumb" />
           </span>
           Always listen
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={p.meeting}
+          className={`vc-switch ${p.meeting ? "on" : ""}`}
+          onClick={p.onToggleMeeting}
+          title="For meetings: the AI listens to people talking to each other and only draws the design they agree on. It stays silent unless you say its name (canvas)."
+        >
+          <span className="vc-switch-track" aria-hidden="true">
+            <span className="vc-switch-thumb" />
+          </span>
+          Meeting
         </button>
       </div>
 

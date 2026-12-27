@@ -27,7 +27,7 @@ const ICONS = [
   ["database-zap", "cache", "Cache", "green", "cache caching redis memcached in-memory"],
   ["hard-drive", "storage", "Storage", "green", "storage disk volume block filesystem s3 bucket blob object files"],
   ["archive", "archive", "Archive", "green", "archive backup cold glacier"],
-  ["credit-card", "payment", "Payment", "green", "payment payments billing stripe checkout"],
+  ["credit-card", "payment", "Payment", "blue", "payment payments billing stripe checkout"],
   ["list-end", "queue", "Message queue", "orange", "queue queues mq sqs broker rabbitmq kafka topic buffer jobs"],
   ["workflow", "pipeline", "Pipeline", "orange", "pipeline stream etl workflow orchestration"],
   ["mail", "email", "Email", "orange", "email mail smtp inbox ses sendgrid"],

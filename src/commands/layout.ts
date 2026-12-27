@@ -3,9 +3,10 @@
 //   (callers on the left, callees on the right), siblings stacked and centred
 // - placeGroup: several shapes moved together stay together
 // - arrange: stack / line up a set of shapes
-// - tidy: layered left-to-right layout of the whole diagram (dagre)
-import dagre from "@dagrejs/dagre";
+// - tidy: layered left-to-right layout of the whole diagram (scene/layoutGraph)
 import type { Direction } from "../nlu/types";
+import { iconFor } from "../icons/registry";
+import { layoutGraph } from "../scene/layoutGraph";
 import { measureLayout, type QEl } from "../scene/quality";
 import { containsBox, isContainerShape, type Box, type Draft, type El } from "../scene/draft";
 
@@ -271,24 +272,25 @@ export function arrange(draft: Draft, ids: string[], layout: "row" | "column") {
   moveAll(draft, targets);
 }
 
+/** Lays out boxes with the shared layered layout; a box is a data store when its label names a database, cache or storage. */
+function layoutBoxes(draft: Draft, nodes: El[], edges: Array<[string, string]>) {
+  const hasLabels = draft.live().some((e) => isLinear(e) && !!draft.boundText(e.id));
+  const gn = nodes.map((n) => {
+    const t = draft.boundText(n.id);
+    const label = String(t ? (L(t).originalText ?? L(t).text ?? "") : "");
+    return { id: n.id, w: n.width, h: n.height, store: iconFor(label)?.tone === "green" };
+  });
+  return layoutGraph(gn, edges, { columnGap: hasLabels ? GAP_X + 40 : GAP_X + 20, rowGap: 50, hangGap: 70 });
+}
+
 /** Layered left-to-right layout of all top-level shapes, keeping the diagram's top-left corner in place. */
 export function tidy(draft: Draft): number {
   const nodes = draft
     .live()
     .filter((e) => !isLinear(e) && !isBoundText(e) && isTopLevel(draft, e.id));
   if (nodes.length < 2) return nodes.length;
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 50, ranksep: GAP_X + 20, marginx: 0, marginy: 0 });
-  g.setDefaultEdgeLabel(() => ({}));
-  for (const n of nodes) g.setNode(n.id, { width: n.width, height: n.height });
-  for (const [s, e] of topLevelEdges(draft)) if (g.hasNode(s) && g.hasNode(e)) g.setEdge(s, e);
-  dagre.layout(g);
-
   const before = bbox(nodes);
-  const placed = nodes.map((n) => {
-    const p = g.node(n.id) as { x: number; y: number };
-    return { id: n.id, x: p.x - n.width / 2, y: p.y - n.height / 2 };
-  });
+  const placed = layoutBoxes(draft, nodes, topLevelEdges(draft));
   const minX = Math.min(...placed.map((p) => p.x));
   const minY = Math.min(...placed.map((p) => p.y));
   moveAll(draft, placed.map((p) => ({ id: p.id, x: before.x + p.x - minX, y: before.y + p.y - minY })));
@@ -326,17 +328,12 @@ export function untangle(draft: Draft, seedIds: string[]): number {
   if (!tangled) return 0;
 
   const nodes = [...part].map((id) => draft.get(id)!).filter(Boolean);
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 50, ranksep: GAP_X + 20, marginx: 0, marginy: 0 });
-  g.setDefaultEdgeLabel(() => ({}));
-  for (const n of nodes) g.setNode(n.id, { width: n.width, height: n.height });
-  for (const [s, e] of edges) if (part.has(s) && part.has(e)) g.setEdge(s, e);
-  dagre.layout(g);
   const before = bbox(nodes);
-  const raw = nodes.map((n) => {
-    const p = g.node(n.id) as { x: number; y: number };
-    return { id: n.id, x: p.x - n.width / 2, y: p.y - n.height / 2, w: n.width, h: n.height };
-  });
+  const raw = layoutBoxes(
+    draft,
+    nodes,
+    edges.filter(([s, e]) => part.has(s) && part.has(e)),
+  ).map((p) => ({ ...p, w: draft.get(p.id)!.width, h: draft.get(p.id)!.height }));
   const minX = Math.min(...raw.map((p) => p.x));
   const minY = Math.min(...raw.map((p) => p.y));
   let placed = raw.map((p) => ({ ...p, x: before.x + p.x - minX, y: before.y + p.y - minY }));

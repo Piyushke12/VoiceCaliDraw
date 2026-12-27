@@ -77,7 +77,7 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
       now: Date.now(),
       userAgent: navigator.userAgent,
       viewport: `${window.innerWidth}x${window.innerHeight}`,
-      settings: { alwaysListen: voice.handsFree, chatPanelOpen: chatOpen, theme: document.querySelector(".vc-root")?.className.match(/theme-(\w+)/)?.[1] },
+      settings: { meeting: voice.meeting, alwaysListen: voice.handsFree, chatPanelOpen: chatOpen, theme: document.querySelector(".vc-root")?.className.match(/theme-(\w+)/)?.[1] },
       session: { ...session.get() },
       llm: { model: voice.llmModel, calls: voice.calls },
       history: voice.history,
@@ -102,7 +102,7 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
       setCopied(`Couldn’t copy, so I saved the session as a file (${kb} KB).`);
     }
     window.setTimeout(() => setCopied(null), 4000);
-  }, [chatOpen, session, voice.handsFree, voice.llmModel, voice.calls, voice.history, voice.messages]);
+  }, [chatOpen, session, voice.meeting, voice.handsFree, voice.llmModel, voice.calls, voice.history, voice.messages]);
   const [copied, setCopied] = useState<string | null>(null);
 
   // Dev-only hook for automated browser tests.
@@ -299,6 +299,8 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
         handsFree={voice.handsFree}
         hfPhase={voice.hfPhase}
         onToggleHandsFree={() => void voice.setHandsFree(!voice.handsFree)}
+        meeting={voice.meeting}
+        onToggleMeeting={() => voice.setMeeting(!voice.meeting)}
         onToggleMic={voice.toggleListening}
         onSubmitText={voice.handleText}
         hideInput={chatOpen}
