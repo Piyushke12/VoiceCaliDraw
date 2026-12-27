@@ -6,6 +6,7 @@ interface Props {
   messages: Message[];
   busy: boolean;
   aiReady: boolean;
+  onOpenKey: () => void;
   /** What you are saying right now (shown while the mic is open). */
   liveText: string;
   /** Sends a typed line to the assistant, exactly like speech. */
@@ -70,7 +71,7 @@ export function ChatPanel(p: Props) {
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
       >
-        {!p.messages.length && <Empty aiReady={p.aiReady} />}
+        {!p.messages.length && <Empty aiReady={p.aiReady} onOpenKey={p.onOpenKey} />}
         {p.messages.map((m) => (
           <Bubble key={m.id} m={m} />
         ))}
@@ -120,11 +121,16 @@ export function ChatPanel(p: Props) {
   );
 }
 
-function Empty({ aiReady }: { aiReady: boolean }) {
+function Empty({ aiReady, onOpenKey }: { aiReady: boolean; onOpenKey: () => void }) {
   return (
     <div className="vc-chat-empty">
       <h3>Talk it through</h3>
-      {!aiReady && <p className="vc-chat-warn">The AI isn’t configured: add GEMINI_API_KEY to .env.local and restart the dev server.</p>}
+      {!aiReady && <p className="vc-chat-warn">
+          The AI needs a key.
+          <button type="button" onClick={onOpenKey}>
+            Add your Gemini key
+          </button>
+        </p>}
       <p>Everything you say or type goes to the AI together with the last few messages and your canvas. It draws, or answers.</p>
       <ul>
         <li>“Add a queue between the backend and the worker.”</li>

@@ -24,7 +24,7 @@ let index: IconIndex = {};
 const art = new Map<string, IconArt>();
 
 /** Loads the icon set served from /library. Until it has loaded (or if it is missing) every box stays a rectangle. */
-export async function loadIcons(url = "/library/icons.json"): Promise<void> {
+export async function loadIcons(url = `${import.meta.env.BASE_URL}library/icons.json`): Promise<void> {
   try {
     const data = (await fetch(url).then((r) => r.json())) as Record<string, { label: string; color: IconTone; keywords: string[]; svg: string }>;
     index = {};

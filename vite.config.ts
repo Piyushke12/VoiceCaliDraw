@@ -1,7 +1,7 @@
 import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
-import { intentMiddleware } from "./server/intent";
+import { intentMiddleware } from "./server/middleware";
 
 /**
  * Serves POST /api/intent (natural-language → commands via Gemini) from the
@@ -31,7 +31,9 @@ function intentApi(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // Relative in production so the built site works from any folder (GitHub Pages serves it under /<repo>/).
+  base: command === "build" ? "./" : "/",
   plugins: [react(), intentApi()],
   test: { environment: "node", include: ["src/**/*.test.ts", "server/**/*.test.ts"] },
-});
+}));

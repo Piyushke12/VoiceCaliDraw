@@ -168,9 +168,8 @@ export function useVoice(
 
   // ───────────── the assistant (server /api/intent → language model) ─────────────
   const [llmModel, setLlmModel] = useState<string | null>(null);
-  useEffect(() => {
-    void intentStatus().then((st) => setLlmModel(st?.configured ? st.model : null));
-  }, []);
+  const refreshAi = useCallback(() => void intentStatus().then((st) => setLlmModel(st?.configured ? st.model : null)), []);
+  useEffect(refreshAi, [refreshAi]);
   const [inFlight, setInFlight] = useState(0);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const current = useRef<AbortController | null>(null);
@@ -452,6 +451,7 @@ export function useVoice(
   return {
     busy: inFlight > 0,
     llmModel,
+    refreshAi,
     handsFree,
     meeting,
     setMeeting,

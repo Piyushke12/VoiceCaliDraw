@@ -44,25 +44,34 @@ Hosting needs HTTPS for the microphone.
 
 ## Configure the model
 
-Create `.env.local` (git-ignored):
+**Bring your own key (works anywhere, no backend).** Open the menu (top left) → **AI key…**, paste a Google AI Studio key
+([get one free](https://aistudio.google.com/apikey)) and save. It is stored only in your browser's local storage and the page calls
+Gemini directly, so the key goes to Google and nowhere else. "Remove key" deletes it. Anyone using the same browser profile can read it.
+
+**Or a server-side key (local development).** Create `.env.local` (git-ignored):
 
 ```
 GEMINI_API_KEY=...            # Google AI Studio key
 GEMINI_MODEL=...              # optional, default gemini-3.5-flash-lite
 ```
 
-Any OpenAI-compatible endpoint can be added or used instead with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
-(optional `LLM_NAME`, `LLM_EXTRA_BODY`); `INTENT_PROVIDERS` sets the order and `INTENT_HEDGE_MS` the delay before a backup provider is tried.
-The server re-reads `.env.local` on each request, so no restart is needed.
+`npm run dev` then serves `/api/intent` using that key (`server/middleware.ts`), and the key is never bundled into browser code.
+An OpenAI-compatible endpoint can be used instead with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
+(optional `LLM_NAME`, `LLM_EXTRA_BODY`); `INTENT_PROVIDERS` sets the order and `INTENT_HEDGE_MS` the delay before a backup is tried.
+A key saved in the browser takes priority over the server's.
 
-The key is only read by `server/` (served at `/api/intent` by Vite's dev and preview server) and is never bundled into browser code.
-Mind your provider's rate limits: the free Gemini tier is small, and every utterance is a request.
+Mind your key's rate limits: the free Gemini tier is small, and every utterance is a request.
+
+## Deploying
+
+Because a key can live in the browser, the app is a static site: `npm run build` and host `dist/` anywhere (Netlify, Cloudflare Pages,
+GitHub Pages, S3). Serve it over HTTPS so the microphone works. There is no server to run.
 
 ## Code map
 
 | Path | Responsibility |
 |---|---|
-| `server/` | `/api/intent`: system prompt, examples, Meeting rules, provider calls and hedging, validation of model output |
+| `server/` | System prompt, examples, Meeting rules, provider calls and hedging, validation of model output. Runs in the browser with your own key, or behind `/api/intent` in dev (`middleware.ts`) |
 | `src/voice/` | `useVoice`: one request per input, streaming answer, executing commands, chat messages, speech wiring |
 | `src/speech/` | On-device recognition, noise/low-signal filter |
 | `src/llm/` | Client for `/api/intent`, canvas summary sent to the model |

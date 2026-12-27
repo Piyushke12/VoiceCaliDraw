@@ -1,5 +1,6 @@
 import type { Command, Placement, Ref, StylePatch, TargetKind, PropPatch } from "../nlu/types";
-import type { IntentRequest, LlmCommand } from "./types";
+import { getApiKey } from "./apiKey";
+import { DEFAULT_GEMINI_MODEL, type IntentRequest, type LlmCommand } from "./types";
 
 export type StreamResult =
   | { ok: true; count: number; model: string; ms: number }
@@ -16,27 +17,20 @@ export interface StreamHandlers {
  * Sends what was said, the canvas and the last few turns of the conversation. The server streams NDJSON lines back:
  * commands run while the rest is still being written, `say` lines go to the chat.
  */
-export async function askIntentStream(req: IntentRequest, h: StreamHandlers, signal?: AbortSignal): Promise<StreamResult> {
+const NEEDS_KEY = "No AI key yet. Open the menu (top left) → AI key, and paste your Gemini API key.";
+
+type Line =
+  | { type: "command"; command: LlmCommand; dsl?: string }
+  | { type: "say"; text: string }
+  | { type: "done"; model: string; ms: number }
+  | { type: "error"; code: "not_configured" | "bad_request" | "upstream" | "timeout"; error: string };
+
+/** Turns the stream of lines into handler calls and, at the end, a result. */
+function collector(h: StreamHandlers) {
   let count = 0;
-  try {
-    const res = await fetch("/api/intent?stream=1", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
-      signal,
-    });
-    if (!res.body) return { ok: false, code: "upstream", error: "No response stream.", count };
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    let result: StreamResult | null = null;
-    const handle = (line: string) => {
-      if (!line.trim()) return;
-      const msg = JSON.parse(line) as
-        | { type: "command"; command: LlmCommand; dsl?: string }
-        | { type: "say"; text: string }
-        | { type: "done"; model: string; ms: number }
-        | { type: "error"; code: "not_configured" | "bad_request" | "upstream" | "timeout"; error: string };
+  let result: StreamResult | null = null;
+  return {
+    line(msg: Line) {
       if (msg.type === "command") {
         count++;
         h.onCommand(msg.command, msg.dsl);
@@ -45,6 +39,41 @@ export async function askIntentStream(req: IntentRequest, h: StreamHandlers, sig
         h.onSay(msg.text);
       } else if (msg.type === "done") result = { ok: true, count, model: msg.model, ms: msg.ms };
       else result = { ok: false, code: msg.code, error: msg.error, count };
+    },
+    count: () => count,
+    result: () => (result && !result.ok && result.code === "not_configured" ? { ...result, error: NEEDS_KEY } : result),
+  };
+}
+
+/**
+ * Sends what was said, the canvas and the last few turns of the conversation to the model. With the user's own key
+ * the page calls Gemini itself; otherwise it calls /api/intent, which streams NDJSON lines back. Either way commands
+ * run while the rest is still being written, and `say` lines go to the chat.
+ */
+export async function askIntentStream(req: IntentRequest, h: StreamHandlers, signal?: AbortSignal): Promise<StreamResult> {
+  const c = collector(h);
+  try {
+    const key = getApiKey();
+    if (key) {
+      // Same code the dev server runs, loaded only when it is needed.
+      const { runIntentStream } = await import("../../server/intent");
+      await runIntentStream(req, { GEMINI_API_KEY: key }, (l) => c.line(l as Line), signal);
+      if (signal?.aborted && !c.result()) return { ok: false, code: "aborted", error: "Stopped.", count: c.count() };
+      return c.result() ?? { ok: false, code: "upstream", error: "The answer ended early.", count: c.count() };
+    }
+    const res = await fetch("/api/intent?stream=1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+      signal,
+    });
+    // A static host has no /api/intent: the page, an error or a 404 comes back instead of a stream.
+    if (!res.ok || !res.body || !/ndjson/i.test(res.headers.get("content-type") ?? "")) return { ok: false, code: "not_configured", error: NEEDS_KEY, count: c.count() };
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    const handle = (line: string) => {
+      if (line.trim()) c.line(JSON.parse(line) as Line);
     };
     for (;;) {
       const { done, value } = await reader.read();
@@ -57,14 +86,15 @@ export async function askIntentStream(req: IntentRequest, h: StreamHandlers, sig
       }
     }
     if (buf.trim()) handle(buf);
-    return result ?? { ok: false, code: "upstream", error: "The answer ended early.", count };
+    return c.result() ?? { ok: false, code: "upstream", error: "The answer ended early.", count: c.count() };
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") return { ok: false, code: "aborted", error: "Stopped.", count };
-    return { ok: false, code: "upstream", error: `Couldn't reach the language model: ${String((e as Error).message ?? e)}`, count };
+    if ((e as Error)?.name === "AbortError") return { ok: false, code: "aborted", error: "Stopped.", count: c.count() };
+    return { ok: false, code: "upstream", error: `Couldn't reach the language model: ${String((e as Error).message ?? e)}`, count: c.count() };
   }
 }
 
 export async function intentStatus(): Promise<{ configured: boolean; model: string } | null> {
+  if (getApiKey()) return { configured: true, model: DEFAULT_GEMINI_MODEL };
   try {
     const res = await fetch("/api/intent");
     return res.ok ? await res.json() : null;

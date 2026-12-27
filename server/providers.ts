@@ -9,6 +9,7 @@
 //     INTENT_PROVIDERS=compat,gemini   order to try; default: compat first when configured, then gemini
 //     INTENT_HEDGE_MS=800         start the next provider if the first has not produced a word by then
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { DEFAULT_GEMINI_MODEL } from "../src/llm/types";
 
 export interface Turn {
   role: "user" | "model";
@@ -34,7 +35,6 @@ export interface Provider {
 
 // ───────────────────────────── Gemini ─────────────────────────────
 
-const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 let gemini: { key: string; client: GoogleGenAI } | null = null;
 
 function geminiProvider(key: string, model: string): Provider {

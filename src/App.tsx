@@ -8,6 +8,7 @@ import { relaneArrows } from "./scene/lanes";
 import { CURRENT_SCENE_ID, loadScene, persistableAppState, requestPersistence, saveScene } from "./storage/db";
 import { Badges } from "./ui/Badges";
 import { HelpDialog } from "./ui/HelpDialog";
+import { AiKeyDialog } from "./ui/AiKeyDialog";
 import { ChatPanel } from "./ui/ChatPanel";
 import { ChatIcon, CopyIcon, HashIcon } from "./ui/icons";
 import { VoiceDock } from "./ui/VoiceDock";
@@ -55,6 +56,7 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
   const session = useMemo(() => new SessionStore(), []);
   const voice = useVoice(api, handles, canvasSummary, session);
   const [chatOpen, setChatOpen] = useState(() => localStorage.getItem(CHAT_KEY) === "1");
+  const [keyOpen, setKeyOpen] = useState(false);
   const toggleChat = useCallback(
     () =>
       setChatOpen((v) => {
@@ -254,6 +256,7 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
           <MainMenu.DefaultItems.ClearCanvas />
           <MainMenu.Separator />
           <MainMenu.Item onSelect={() => voice.setHelpOpen(true)}>Voice commands…</MainMenu.Item>
+          <MainMenu.Item onSelect={() => setKeyOpen(true)}>AI key…</MainMenu.Item>
           <MainMenu.DefaultItems.Help />
           <MainMenu.Separator />
           <MainMenu.DefaultItems.ToggleTheme />
@@ -318,6 +321,7 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
           messages={voice.messages}
           busy={voice.busy}
           aiReady={!!voice.llmModel}
+          onOpenKey={() => setKeyOpen(true)}
           liveText={voice.mode === "listening" || voice.handsFree ? voice.interim : ""}
           onSubmit={voice.handleText}
           onStop={voice.stop}
@@ -325,6 +329,8 @@ function Editor({ initialData, handles }: { initialData: ExcalidrawInitialDataSt
           onClose={toggleChat}
         />
       )}
+
+      {keyOpen && <AiKeyDialog onClose={() => setKeyOpen(false)} onChanged={voice.refreshAi} />}
 
       {voice.helpOpen && (
         <HelpDialog

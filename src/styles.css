@@ -468,6 +468,15 @@ kbd {
   background: var(--vc-surface);
   color: var(--vc-text);
 }
+.vc-btn.primary {
+  border: 0;
+  background: var(--vc-accent, #6965db);
+  color: #fff;
+}
+.vc-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .vc-btn.danger {
   border: 0;
   background: #c92a2a;
@@ -1132,4 +1141,69 @@ kbd {
   color: var(--text-primary-color, #1e1e1e);
   box-shadow: var(--shadow-island, 0 4px 18px rgba(0, 0, 0, 0.18));
   font: 500 13px var(--vc-font);
+}
+
+/* ───────── AI key dialog ───────── */
+.vc-keydlg {
+  width: min(520px, 100%);
+  box-sizing: border-box;
+  padding: 24px;
+}
+.vc-keydlg a {
+  color: inherit;
+  text-decoration: underline;
+}
+.vc-keydlg-field {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  font: 600 13px var(--vc-font);
+}
+.vc-keydlg-row {
+  display: flex;
+  gap: 8px;
+}
+.vc-keydlg-row input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.28);
+  background: var(--vc-surface);
+  color: var(--vc-text);
+  font: 13px ui-monospace, Consolas, monospace;
+}
+.vc-keydlg-saved {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.vc-keydlg-warn {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff3bf;
+  color: #5c4a00;
+  font-size: 13px;
+}
+.vc-keydlg-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+.vc-keydlg-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 18px;
+}
+.vc-chat-warn button {
+  margin-left: 6px;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
 }

@@ -212,7 +212,7 @@ export function VoiceDock(p: Props) {
       <div className="vc-privacy">
         <ShieldIcon />
         {p.llmModel
-          ? `Speech stays on this device. Sentences the built-in rules don’t understand are sent as text to ${p.llmModel}.`
+          ? `Speech stays on this device. What you say is sent as text to ${p.llmModel}.`
           : "Speech is processed on this device. Nothing is uploaded."}
       </div>
     </div>

@@ -1,3 +1,5 @@
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
 // Contract between the browser and the /api/intent server endpoint.
 // The LLM writes the DSL (src/dsl/dsl.ts); the server compiles it to `LlmCommand[]`, and the browser validates
 // and converts those into the same `Command` objects the rule parser produces.
