@@ -1,4 +1,6 @@
-# Voice Canvas
+# Voice Canvas (VoiceCaliDraw)
+
+Try it out: https://piyushke12.github.io/VoiceCaliDraw/
 
 A voice-controlled whiteboard on top of [Excalidraw](https://github.com/excalidraw/excalidraw).
 Talk (or type) and it draws: "we have a client, a gateway and a server, client calls gateway, put a database under the server".
